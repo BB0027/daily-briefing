@@ -909,6 +909,7 @@ def render_overlay_chart_svg(
     timeline_events: list[TimelineEvent] | None = None,
     show_right_logos: bool = False,
     logo_rail_gutter: bool = False,
+    right_rail_gutter: float = 0.0,
     out_endpoints: list[dict[str, object]] | None = None,
     show_vertex_dots: bool = False,
     theme_name: str = "swiss",
@@ -1001,10 +1002,19 @@ def render_overlay_chart_svg(
         ev for ev in (timeline_events or [])
         if window_start <= ev.date <= window_end
     ]
-    has_right_logos = show_right_logos and (not logo_rail_gutter) and len(valid_series) > 0
+    has_right_logos = (
+        show_right_logos and (not logo_rail_gutter) and (right_rail_gutter <= 0) and len(valid_series) > 0
+    )
 
     pad_left = 48.0 if is_abs else 46.0
-    pad_right = 44.0 if logo_rail_gutter else (148.0 if has_right_logos else 12.0)
+    if right_rail_gutter > 0:
+        pad_right = float(right_rail_gutter)
+    elif logo_rail_gutter:
+        pad_right = 44.0
+    elif has_right_logos:
+        pad_right = 148.0
+    else:
+        pad_right = 12.0
     if len(visible_events) >= 2:
         pad_top = 36.0
     elif len(visible_events) == 1:
@@ -1307,11 +1317,13 @@ def render_overlay_chart_svg(
         if has_right_logos:
             logo_endpoints.append((s, last_x, last_y, tip))
         if out_endpoints is not None:
-            raw_tip = (
-                f"{s.name} · 市值 {_format_market_cap_compact(full_pts[-1].value)}美元"
-                if is_mcap
-                else s.name
-            )
+            if is_mcap:
+                raw_tip = f"{s.name} · 市值 {_format_market_cap_compact(full_pts[-1].value)}美元"
+            elif is_raw:
+                raw_tip = f"{s.name} · {full_pts[-1].value:.2f}{unit_suffix}"
+            else:
+                pct_val = ((full_pts[-1].value / base) - 1.0) * 100.0 if base > 0 else 0.0
+                raw_tip = f"{s.name} · {pct_val:+.2f}%"
             out_endpoints.append(
                 {
                     "id": s.series_id,

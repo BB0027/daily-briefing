@@ -191,6 +191,104 @@ def _pick_home_benchmark(item_id: str, group_id: str, currency: str) -> tuple[st
     return "sp500", "标普"
 
 
+TEXT_RAIL_GUTTER = 118.0
+
+
+def _prepare_text_rail(raw_eps: list[dict[str, object]]) -> list[dict[str, Any]]:
+    """Build strict-height right-edge text rail items sorted top-to-bottom by curve endpoint."""
+    ordered = sorted(raw_eps, key=lambda e: float(e["last_y"]))
+    n_total = len(ordered)
+    out_rail: list[dict[str, Any]] = []
+    for idx_ep, ep in enumerate(ordered):
+        out_rail.append(
+            {
+                "id": str(ep["id"]),
+                "name": str(ep["name"]),
+                "color": str(ep["color"]),
+                "is_zoom_member": bool(ep.get("is_zoom_member", False)),
+                "y_pct": float(ep["y_pct"]),
+                "z_base": n_total - idx_ep + 2,
+                "tip": str(ep["tip"]),
+            }
+        )
+    return out_rail
+
+
+def _compute_equal_weight_sector_index(
+    member_ids: list[str],
+    loaded_by_id: dict[str, tuple[Any, str, str, list[MetricSeriesPoint], MetricSeriesPoint]],
+    *,
+    window_start: str,
+    window_end: str,
+) -> tuple[list[MetricSeriesPoint], list[str]]:
+    """Compute a chained equal-weighted daily-return sector index (base=100) across multi-market constituents.
+
+    - Forward-fills active constituents on cross-market holidays (zero double-counting).
+    - Seamlessly chains newly IPO'd constituents from their second trading day onward (no artificial cliff).
+    """
+    price_by_member: dict[str, dict[str, float]] = {}
+    anchor_price: dict[str, float] = {}
+    active_names: list[str] = []
+    union_dates_set: set[str] = set()
+
+    for mid in member_ids:
+        entry = loaded_by_id.get(mid)
+        if entry is None:
+            continue
+        item_cfg, _, _, pts, _ = entry
+        valid_pts = [p for p in pts if p.value > 0 and p.date <= window_end]
+        if len(valid_pts) < 2:
+            continue
+        active_names.append(str(item_cfg.name))
+        pmap: dict[str, float] = {}
+        for p in valid_pts:
+            if p.date < window_start:
+                anchor_price[mid] = p.value
+            else:
+                pmap[p.date] = p.value
+                union_dates_set.add(p.date)
+        if pmap:
+            price_by_member[mid] = pmap
+
+    if not price_by_member or not union_dates_set:
+        return [], active_names
+
+    union_dates = sorted(union_dates_set)
+    last_price: dict[str, float] = dict(anchor_price)
+    level = 100.0
+    out_pts: list[MetricSeriesPoint] = []
+
+    for d in union_dates:
+        if not out_pts:
+            for mid, pmap in price_by_member.items():
+                if d in pmap:
+                    last_price[mid] = pmap[d]
+            if last_price:
+                out_pts.append(MetricSeriesPoint(date=d, value=100.0))
+            continue
+
+        rets: list[float] = []
+        for mid, prev in last_price.items():
+            if mid not in price_by_member or prev <= 0:
+                continue
+            pmap = price_by_member[mid]
+            if d in pmap:
+                rets.append((pmap[d] / prev) - 1.0)
+            else:
+                rets.append(0.0)
+
+        if rets:
+            level *= 1.0 + (sum(rets) / len(rets))
+
+        for mid, pmap in price_by_member.items():
+            if d in pmap:
+                last_price[mid] = pmap[d]
+
+        out_pts.append(MetricSeriesPoint(date=d, value=round(level, 4)))
+
+    return out_pts, active_names
+
+
 def build_view_context(
     config: AppConfig,
     storage: BriefingStorage,
@@ -533,13 +631,15 @@ def build_view_context(
             force_log=False,
             timeline_events=timeline_ev_objs,
             logo_rail_gutter=is_mcap_board,
-            out_endpoints=linear_eps if is_mcap_board else None,
+            right_rail_gutter=0.0 if is_mcap_board else TEXT_RAIL_GUTTER,
+            out_endpoints=linear_eps,
             theme_name=theme_name,
         )
 
         overlay_5y_log_svg = ""
         logo_rail_linear: list[dict[str, Any]] = []
         logo_rail_log: list[dict[str, Any]] = []
+        text_rail: list[dict[str, Any]] = []
         if is_mcap_board:
             logo_rail_linear = _prepare_logo_rail(linear_eps)
             log_eps: list[dict[str, object]] = []
@@ -559,6 +659,8 @@ def build_view_context(
                 theme_name=theme_name,
             )
             logo_rail_log = _prepare_logo_rail(log_eps)
+        else:
+            text_rail = _prepare_text_rail(linear_eps)
 
         # Attach event zoom curves (e.g., OpenAI Voyager launch cumulative gain) directly onto member hover loupes
         card_by_id = {c["id"]: c for c in cards}
@@ -611,6 +713,251 @@ def build_view_context(
                     "svg": z_svg,
                 }
 
+        # Build unified equal-weight sector index board (one chart comparing all sub-group tracks)
+        if group.sub_groups and group.sector_index_title:
+            sector_cards: list[dict[str, Any]] = []
+            sector_overlays: list[OverlaySeries] = []
+            voyager_zw = next((zw for zw in group.zoom_windows if zw.id == "voyager"), None)
+            sector_timeline = [
+                ev for ev in timeline_ev_objs if ev.highlight
+            ]
+            for s_idx, sg in enumerate(group.sub_groups):
+                sec_pts, active_names = _compute_equal_weight_sector_index(
+                    sg.item_ids,
+                    loaded_by_id,
+                    window_start=win_5y_start,
+                    window_end=briefing_date,
+                )
+                if len(sec_pts) < 2:
+                    continue
+                sec_sid = f"sector_{sg.id}"
+                if sec_sid not in all_series_ids:
+                    all_series_ids.append(sec_sid)
+                sec_col = sg.color or DEFAULT_SERIES_PALETTE[s_idx % len(DEFAULT_SERIES_PALETTE)]
+                is_voyager_idx = sg.id == "voyager"
+                sector_overlays.append(
+                    OverlaySeries(
+                        series_id=sec_sid,
+                        name=sg.name,
+                        color=sec_col,
+                        points=sec_pts,
+                        is_index=False,
+                        is_zoom_member=is_voyager_idx,
+                    )
+                )
+
+                cur_val = sec_pts[-1].value
+                prev_val = sec_pts[-2].value
+                day_pct = ((cur_val - prev_val) / prev_val) * 100.0 if prev_val > 0 else 0.0
+                ret_1y = ((cur_val - sec_pts[0].value) / sec_pts[0].value) * 100.0 if sec_pts[0].value > 0 else 0.0
+                pts_30d_sec = [p for p in sec_pts if p.date >= win_30d_start]
+                if len(pts_30d_sec) < 2:
+                    pts_30d_sec = sec_pts[-min(len(sec_pts), 22):]
+                pct_30d_sec = (
+                    ((pts_30d_sec[-1].value - pts_30d_sec[0].value) / pts_30d_sec[0].value) * 100.0
+                    if len(pts_30d_sec) >= 2 and pts_30d_sec[0].value > 0
+                    else 0.0
+                )
+                sec_30d_svg = render_compact_curve_svg(
+                    pts_30d_sec,
+                    color=sec_col,
+                    width=256,
+                    height=86,
+                    label=f"{sg.name}指数 近{trend_days}日",
+                    multi_year=False,
+                    window_start=win_30d_start,
+                    window_end=briefing_date,
+                    show_price_axis=True,
+                    theme_name=theme_name,
+                )
+                preview_names = " / ".join(active_names[:4]) + ("…" if len(active_names) > 4 else "")
+                sec_card: dict[str, Any] = {
+                    "id": sec_sid,
+                    "name": f"{sg.name}指数",
+                    "symbol": f"EQW-{len(active_names)}",
+                    "market_tag": sg.name,
+                    "currency": "基期100",
+                    "unit": "",
+                    "color": sec_col,
+                    "logo_uri": "",
+                    "is_index": False,
+                    "use_dash": False,
+                    "is_default": len(sector_cards) == 0,
+                    "has_data": True,
+                    "value_fmt": f"{cur_val:.2f}",
+                    "change_abs_fmt": _format_signed(cur_val - prev_val),
+                    "change_pct_fmt": _format_signed(day_pct, is_pct=True),
+                    "delta_class": _delta_css_class(day_pct, up_color=up_color),
+                    "pct_30d_fmt": _format_signed(pct_30d_sec, is_pct=True),
+                    "delta_30d_class": _delta_css_class(pct_30d_sec, up_color=up_color),
+                    "range_5y_fmt": f"{long_years}年 {min(p.value for p in sec_pts):.1f}–{max(p.value for p in sec_pts):.1f}",
+                    "rs_label": f"{long_years}年累计 {_format_signed(ret_1y, is_pct=True)}",
+                    "rs_class": "rs-up" if (ret_1y > 0 if up_color == "red" else ret_1y < 0) else "rs-down",
+                    "market_cap_fmt": f"{len(active_names)}只等权 · {preview_names}",
+                    "curve_30d_svg": sec_30d_svg,
+                    "trade_date": sec_pts[-1].date,
+                    "is_stale": False,
+                    "has_5y": True,
+                    "has_full_5y": True,
+                }
+                if is_voyager_idx and voyager_zw and briefing_date >= voyager_zw.event_date:
+                    pre_z = [p for p in sec_pts if p.date < voyager_zw.event_date]
+                    base_z = pre_z[-1] if pre_z else next((p for p in sec_pts if p.date >= voyager_zw.event_date), None)
+                    if base_z and base_z.value > 0:
+                        z_pts = [p for p in sec_pts if p.date >= base_z.date and p.value > 0]
+                        if len(z_pts) >= 2:
+                            pct_z = [
+                                MetricSeriesPoint(date=p.date, value=((p.value / z_pts[0].value) - 1.0) * 100.0)
+                                for p in z_pts
+                            ]
+                            rz = pct_z[-1].value
+                            sec_card["zoom_loupe"] = {
+                                "id": voyager_zw.id,
+                                "title": voyager_zw.title,
+                                "event_date": voyager_zw.event_date,
+                                "pct_fmt": _format_signed(rz, is_pct=True),
+                                "delta_class": _delta_css_class(rz, up_color=up_color),
+                                "svg": render_compact_curve_svg(
+                                    pct_z,
+                                    color=sec_col,
+                                    width=256,
+                                    height=86,
+                                    label=f"{sg.name}指数 {voyager_zw.title}",
+                                    multi_year=False,
+                                    window_start=pct_z[0].date,
+                                    window_end=briefing_date,
+                                    show_price_axis=True,
+                                    unit_suffix="%",
+                                    show_zero_line=True,
+                                    signed_pct=True,
+                                    event_date=voyager_zw.event_date,
+                                    theme_name=theme_name,
+                                ),
+                            }
+                sector_cards.append(sec_card)
+
+            if sector_cards:
+                sector_eps: list[dict[str, object]] = []
+                sector_svg, _ = render_overlay_chart_svg(
+                    sector_overlays,
+                    window_start=win_5y_start,
+                    window_end=briefing_date,
+                    multi_year=True,
+                    width=960,
+                    height=296 if sector_timeline else 276,
+                    value_mode="pct_change",
+                    allow_log=False,
+                    force_log=False,
+                    timeline_events=sector_timeline,
+                    right_rail_gutter=TEXT_RAIL_GUTTER,
+                    out_endpoints=sector_eps,
+                    theme_name=theme_name,
+                )
+                market_sections.append(
+                    {
+                        "id": "sector_indices",
+                        "name": group.sector_index_title,
+                        "description": "五大核心赛道成分股等权合成指数，统一口径对比 1 年累计涨跌幅",
+                        "note": "",
+                        "cards": sector_cards,
+                        "legend_groups": [sector_cards],
+                        "hide_legend_bar": True,
+                        "has_scale_toggle": False,
+                        "tabs": [],
+                        "logo_rail_linear": [],
+                        "logo_rail_log": [],
+                        "text_rail": _prepare_text_rail(sector_eps),
+                        "overlay_5y_svg": sector_svg,
+                        "overlay_5y_log_svg": "",
+                        "overlay_5y_log": False,
+                        "scale_tag": "等权累计 %",
+                        "loupe_label": f"近{trend_days}日",
+                    }
+                )
+
+        # Build per-group stock tabs (全部 + 存储 / 芯片 / 美国大模型 / 中国大模型 / Voyager)
+        stock_tabs: list[dict[str, Any]] = []
+        if is_mcap_board and group.sub_groups and overlay_5y_inputs:
+            tab_specs: list[tuple[str, str, list[OverlaySeries], list[TimelineEvent]]] = [
+                ("all", "全部", overlay_5y_inputs, timeline_ev_objs),
+            ]
+            for sg in group.sub_groups:
+                sg_set = set(sg.item_ids)
+                sg_series = [s for s in overlay_5y_inputs if s.series_id in sg_set]
+                if not sg_series:
+                    continue
+                sg_events = [
+                    TimelineEvent(
+                        date=ev.date,
+                        label=ev.label,
+                        description=ev.description,
+                        highlight=ev.highlight,
+                    )
+                    for ev in group.timeline_events
+                    if sg.id in ev.groups
+                ]
+                tab_specs.append((sg.id, sg.name, sg_series, sg_events))
+
+            if len(tab_specs) > 1:
+                for tab_id, tab_name, tab_series, tab_events in tab_specs:
+                    if tab_id == "all":
+                        t_lin_svg = overlay_5y_svg
+                        t_lin_rail = logo_rail_linear
+                        t_log_svg = overlay_5y_log_svg
+                        t_log_rail = logo_rail_log
+                    else:
+                        t_lin_eps: list[dict[str, object]] = []
+                        t_lin_svg, _ = render_overlay_chart_svg(
+                            tab_series,
+                            window_start=win_5y_start,
+                            window_end=briefing_date,
+                            multi_year=True,
+                            width=960,
+                            height=chart_height,
+                            value_mode="market_cap",
+                            allow_log=False,
+                            force_log=False,
+                            timeline_events=tab_events,
+                            logo_rail_gutter=True,
+                            out_endpoints=t_lin_eps,
+                            theme_name=theme_name,
+                        )
+                        t_lin_rail = _prepare_logo_rail(t_lin_eps)
+                        t_log_eps: list[dict[str, object]] = []
+                        t_log_svg, _ = render_overlay_chart_svg(
+                            tab_series,
+                            window_start=win_5y_start,
+                            window_end=briefing_date,
+                            multi_year=True,
+                            width=960,
+                            height=chart_height,
+                            value_mode="market_cap",
+                            allow_log=True,
+                            force_log=True,
+                            timeline_events=tab_events,
+                            logo_rail_gutter=True,
+                            out_endpoints=t_log_eps,
+                            theme_name=theme_name,
+                        )
+                        t_log_rail = _prepare_logo_rail(t_log_eps)
+
+                    default_sid = (
+                        tab_series[0].series_id
+                        if tab_id == "all"
+                        else max(tab_series, key=lambda s: s.points[-1].value if s.points else 0.0).series_id
+                    )
+                    stock_tabs.append(
+                        {
+                            "id": tab_id,
+                            "name": tab_name,
+                            "default_series_id": default_sid,
+                            "linear_svg": t_lin_svg,
+                            "log_svg": t_log_svg,
+                            "logo_rail_linear": t_lin_rail,
+                            "logo_rail_log": t_log_rail,
+                        }
+                    )
+
         market_sections.append(
             {
                 "id": group.id,
@@ -619,14 +966,16 @@ def build_view_context(
                 "note": group.note,
                 "cards": cards,
                 "legend_groups": legend_groups,
-                "hide_legend_bar": is_mcap_board,
+                "hide_legend_bar": True,
                 "has_scale_toggle": is_mcap_board,
+                "tabs": stock_tabs,
                 "logo_rail_linear": logo_rail_linear,
                 "logo_rail_log": logo_rail_log,
+                "text_rail": text_rail,
                 "overlay_5y_svg": overlay_5y_svg,
                 "overlay_5y_log_svg": overlay_5y_log_svg,
                 "overlay_5y_log": overlay_5y_log,
-                "scale_tag": "美元市值" if is_mcap_board else "",
+                "scale_tag": "美元市值" if is_mcap_board else "1年累计 %",
                 "loupe_label": f"近{trend_days}日",
             }
         )
@@ -810,6 +1159,7 @@ def build_view_context(
             else:
                 m_legend_groups[-1].append(c)
 
+        macro_eps: list[dict[str, object]] = []
         macro_svg, _ = render_overlay_chart_svg(
             macro_overlay_inputs,
             window_start=win_5y_start,
@@ -821,6 +1171,8 @@ def build_view_context(
             unit_suffix="%",
             show_zero_line=mgroup.show_zero_line,
             show_tail_band=is_30d_loupe,
+            right_rail_gutter=TEXT_RAIL_GUTTER,
+            out_endpoints=macro_eps,
             theme_name=theme_name,
         )
 
@@ -832,7 +1184,14 @@ def build_view_context(
                 "note": "",
                 "cards": macro_cards,
                 "legend_groups": m_legend_groups,
+                "hide_legend_bar": True,
+                "has_scale_toggle": False,
+                "tabs": [],
+                "logo_rail_linear": [],
+                "logo_rail_log": [],
+                "text_rail": _prepare_text_rail(macro_eps),
                 "overlay_5y_svg": macro_svg,
+                "overlay_5y_log_svg": "",
                 "overlay_5y_log": False,
                 "scale_tag": "利率 %" if not mgroup.show_zero_line else "同比 %",
                 "loupe_label": f"近{trend_days}日" if is_30d_loupe else f"独立刻度 · {long_years}年",
@@ -897,6 +1256,7 @@ def build_view_context(
                     }
                 )
         if custom_cards:
+            c_eps: list[dict[str, object]] = []
             c_svg, c_log = render_overlay_chart_svg(
                 custom_overlay,
                 window_start=win_30d_start,
@@ -904,6 +1264,8 @@ def build_view_context(
                 multi_year=False,
                 width=960,
                 height=260,
+                right_rail_gutter=TEXT_RAIL_GUTTER,
+                out_endpoints=c_eps,
                 theme_name=theme_name,
             )
             market_sections.append(
@@ -914,7 +1276,14 @@ def build_view_context(
                     "note": "",
                     "cards": custom_cards,
                     "legend_groups": [custom_cards],
+                    "hide_legend_bar": True,
+                    "has_scale_toggle": False,
+                    "tabs": [],
+                    "logo_rail_linear": [],
+                    "logo_rail_log": [],
+                    "text_rail": _prepare_text_rail(c_eps),
                     "overlay_5y_svg": c_svg,
+                    "overlay_5y_log_svg": "",
                     "overlay_5y_log": c_log,
                 }
             )

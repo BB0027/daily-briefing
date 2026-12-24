@@ -399,13 +399,48 @@
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+    }
+
+    .curve-head-left {
+      display: inline-flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 7px;
     }
 
     .curve-label {
       font-size: 12px;
       font-weight: 600;
       color: var(--ink-subtle);
+    }
+
+    .group-tab-input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      pointer-events: none;
+    }
+
+    .group-tabs {
+      display: inline-flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 11px;
+    }
+
+    .group-tab-label {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--ink-subtle);
+      cursor: pointer;
+      user-select: none;
+      transition: color 0.14s ease;
+    }
+    .group-tab-label:hover {
+      color: var(--ink-muted);
     }
 
     .curve-head-right {
@@ -462,6 +497,9 @@
     .hero-view-log {
       display: none;
     }
+    .hero-canvas.has-tabs .hero-view {
+      display: none;
+    }
     .scale-toggle-input:checked ~ .curve-head .scale-opt-linear {
       color: var(--ink-subtle);
       font-weight: 400;
@@ -472,10 +510,10 @@
       font-weight: 600;
       opacity: 1;
     }
-    .scale-toggle-input:checked ~ .hero-canvas .hero-view-linear {
+    .scale-toggle-input:checked ~ .hero-canvas:not(.has-tabs) .hero-view-linear {
       display: none;
     }
-    .scale-toggle-input:checked ~ .hero-canvas .hero-view-log {
+    .scale-toggle-input:checked ~ .hero-canvas:not(.has-tabs) .hero-view-log {
       display: block;
     }
 
@@ -626,10 +664,76 @@
       pointer-events: none;
     }
 
+    /* Borderless strict-height HTML text label rail on the right edge (all non-logo charts) */
+    .text-rail {
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 12.29%;
+      pointer-events: none;
+    }
+    .rail-text {
+      position: absolute;
+      left: 5px;
+      transform: translateY(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 1px 5px 1px 3px;
+      border-radius: 3px;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.25;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      cursor: pointer;
+      outline: none;
+      pointer-events: auto;
+      text-shadow: 0 0 3px var(--surface), 0 0 6px var(--surface);
+      transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+    }
+    .rail-text-dot {
+      display: inline-block;
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .rail-text-voyager {
+      display: inline-block;
+      width: 4.5px;
+      height: 4.5px;
+      border-radius: 50%;
+      background: #d97706;
+      flex-shrink: 0;
+    }
+
     /* Offset hover loupe below top timeline annotation band when milestones are present */
     .market-board:has(.timeline-marker) .loupe-stage {
       top: 40px;
     }
+
+    {% for sec in market_sections %}
+    {% if sec.tabs %}
+    {% for tab in sec.tabs %}
+    #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked) .group-tab-label[for="tab-{{ sec.id }}-{{ tab.id }}"] {
+      color: var(--ink);
+      font-weight: 600;
+    }
+    #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked):not(:has(#scale-log-{{ sec.id }}:checked)) .hero-view-linear[data-tab="{{ tab.id }}"] {
+      display: block;
+    }
+    #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked):has(#scale-log-{{ sec.id }}:checked) .hero-view-log[data-tab="{{ tab.id }}"] {
+      display: block;
+    }
+    #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked):not(:has([data-series]:hover)):not(:has([data-series]:focus)) .readout-item[data-series="{{ tab.default_series_id }}"] {
+      opacity: 1;
+      visibility: visible;
+    }
+    {% endfor %}
+    {% endif %}
+    {% endfor %}
 
     /* Pure-CSS :has() dimming & highlight + dynamic readout & hover loupe reveal */
     .market-board:has([data-series]:hover) .hero-canvas .series-group,
@@ -638,6 +742,10 @@
     }
     .market-board:has([data-series]:hover) .hero-canvas .rail-logo,
     .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .hero-canvas .rail-logo {
+      opacity: 0.18;
+    }
+    .market-board:has([data-series]:hover) .hero-canvas .rail-text,
+    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .hero-canvas .rail-text {
       opacity: 0.18;
     }
     .market-board:has([data-series]:hover) .legend-chip,
@@ -669,6 +777,15 @@
       z-index: 40 !important;
       transform: translateY(-50%) scale(1.28);
       filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.26));
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .hero-canvas .rail-text[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .hero-canvas .rail-text[data-series="{{ sid }}"] {
+      opacity: 1;
+      z-index: 40 !important;
+      color: var(--ink);
+      font-weight: 600;
+      background: var(--surface);
+      box-shadow: 0 1px 6px rgba(15, 23, 42, 0.12);
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .legend-chip[data-series="{{ sid }}"],
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .legend-chip[data-series="{{ sid }}"] {
@@ -928,11 +1045,16 @@
     {% for sec in market_sections %}
     <section class="section" id="group-{{ sec.id }}">
       <div class="market-board">
+        {% if sec.tabs %}
+          {% for tab in sec.tabs %}
+            <input type="radio" name="stock-tab-{{ sec.id }}" id="tab-{{ sec.id }}-{{ tab.id }}" class="group-tab-input" {% if loop.first %}checked{% endif %} />
+          {% endfor %}
+        {% endif %}
         <div class="board-head">
           <h2 class="board-title">{{ sec.name }}</h2>
           <div class="readout-stage" aria-live="polite">
             {% for card in sec.cards %}
-            <div class="readout-item {% if card.is_default %}is-default{% endif %}" data-series="{{ card.id }}">
+            <div class="readout-item {% if card.is_default and not sec.tabs %}is-default{% endif %}" data-series="{{ card.id }}">
               <div class="readout-main">
                 {% if card.logo_uri %}
                   <img class="readout-logo" src="{{ card.logo_uri }}" alt="" />
@@ -973,7 +1095,17 @@
             <input type="checkbox" id="scale-log-{{ sec.id }}" class="scale-toggle-input" aria-label="切换线性或对数纵轴" />
           {% endif %}
           <div class="curve-head">
-            <span class="curve-label">{{ site.long_trend_years }}年</span>
+            <div class="curve-head-left">
+              <span class="curve-label">{{ site.long_trend_years }}年</span>
+              {% if sec.tabs %}
+                <span class="curve-scale-sep">·</span>
+                <div class="group-tabs" role="tablist" aria-label="个股分组切换">
+                  {% for tab in sec.tabs %}
+                    <label class="group-tab-label" for="tab-{{ sec.id }}-{{ tab.id }}">{{ tab.name }}</label>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </div>
             <div class="curve-head-right">
               {% if sec.scale_tag %}
                 <span class="curve-scale-tag">{{ sec.scale_tag }}</span>
@@ -986,46 +1118,98 @@
               {% endif %}
             </div>
           </div>
-          <div class="hero-canvas">
-            <div class="hero-view hero-view-linear">
-              {{ sec.overlay_5y_svg | safe }}
-              {% if sec.logo_rail_linear %}
-              <div class="logo-rail">
-                {% for item in sec.logo_rail_linear %}
-                <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
-                  {% if item.logo_uri %}
-                    <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
-                  {% else %}
-                    <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
-                  {% endif %}
-                  {% if item.is_zoom_member %}
-                    <span class="rail-voyager-dot" aria-hidden="true"></span>
-                  {% endif %}
-                </span>
-                {% endfor %}
+          <div class="hero-canvas{% if sec.tabs %} has-tabs{% endif %}">
+            {% if sec.tabs %}
+              {% for tab in sec.tabs %}
+              <div class="hero-view hero-view-linear" data-tab="{{ tab.id }}">
+                {{ tab.linear_svg | safe }}
+                {% if tab.logo_rail_linear %}
+                <div class="logo-rail">
+                  {% for item in tab.logo_rail_linear %}
+                  <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
+                    {% if item.logo_uri %}
+                      <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
+                    {% else %}
+                      <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
+                    {% endif %}
+                    {% if item.is_zoom_member %}
+                      <span class="rail-voyager-dot" aria-hidden="true"></span>
+                    {% endif %}
+                  </span>
+                  {% endfor %}
+                </div>
+                {% endif %}
+              </div>
+              <div class="hero-view hero-view-log" data-tab="{{ tab.id }}">
+                {{ tab.log_svg | safe }}
+                {% if tab.logo_rail_log %}
+                <div class="logo-rail">
+                  {% for item in tab.logo_rail_log %}
+                  <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
+                    {% if item.logo_uri %}
+                      <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
+                    {% else %}
+                      <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
+                    {% endif %}
+                    {% if item.is_zoom_member %}
+                      <span class="rail-voyager-dot" aria-hidden="true"></span>
+                    {% endif %}
+                  </span>
+                  {% endfor %}
+                </div>
+                {% endif %}
+              </div>
+              {% endfor %}
+            {% else %}
+              <div class="hero-view hero-view-linear">
+                {{ sec.overlay_5y_svg | safe }}
+                {% if sec.logo_rail_linear %}
+                <div class="logo-rail">
+                  {% for item in sec.logo_rail_linear %}
+                  <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
+                    {% if item.logo_uri %}
+                      <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
+                    {% else %}
+                      <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
+                    {% endif %}
+                    {% if item.is_zoom_member %}
+                      <span class="rail-voyager-dot" aria-hidden="true"></span>
+                    {% endif %}
+                  </span>
+                  {% endfor %}
+                </div>
+                {% elif sec.text_rail %}
+                <div class="text-rail">
+                  {% for item in sec.text_rail %}
+                  <span class="rail-text" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; z-index: {{ item.z_base }};">
+                    <span class="rail-text-dot" style="background: {{ item.color }};"></span>
+                    <span>{{ item.name }}</span>
+                  </span>
+                  {% endfor %}
+                </div>
+                {% endif %}
+              </div>
+              {% if sec.has_scale_toggle and sec.overlay_5y_log_svg %}
+              <div class="hero-view hero-view-log">
+                {{ sec.overlay_5y_log_svg | safe }}
+                {% if sec.logo_rail_log %}
+                <div class="logo-rail">
+                  {% for item in sec.logo_rail_log %}
+                  <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
+                    {% if item.logo_uri %}
+                      <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
+                    {% else %}
+                      <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
+                    {% endif %}
+                    {% if item.is_zoom_member %}
+                      <span class="rail-voyager-dot" aria-hidden="true"></span>
+                    {% endif %}
+                  </span>
+                  {% endfor %}
+                </div>
+                {% endif %}
               </div>
               {% endif %}
-            </div>
-            {% if sec.has_scale_toggle and sec.overlay_5y_log_svg %}
-            <div class="hero-view hero-view-log">
-              {{ sec.overlay_5y_log_svg | safe }}
-              {% if sec.logo_rail_log %}
-              <div class="logo-rail">
-                {% for item in sec.logo_rail_log %}
-                <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
-                  {% if item.logo_uri %}
-                    <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
-                  {% else %}
-                    <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
-                  {% endif %}
-                  {% if item.is_zoom_member %}
-                    <span class="rail-voyager-dot" aria-hidden="true"></span>
-                  {% endif %}
-                </span>
-                {% endfor %}
-              </div>
-              {% endif %}
-            </div>
             {% endif %}
             <div class="loupe-stage" aria-hidden="true">
               {% for card in sec.cards %}
