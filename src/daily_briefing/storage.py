@@ -162,6 +162,9 @@ class BriefingStorage:
     def _init_schema(self) -> None:
         with self.conn:
             self.conn.executescript(SCHEMA_SQL)
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(metrics_meta)").fetchall()}
+            if "market_cap_usd" not in cols:
+                self.conn.execute("ALTER TABLE metrics_meta ADD COLUMN market_cap_usd REAL;")
 
     def close(self) -> None:
         self.conn.close()
@@ -185,6 +188,7 @@ class BriefingStorage:
         currency: str = "",
         fetcher: str = "",
         sort_order: int = 0,
+        market_cap_usd: float | None = None,
         updated_at: str | None = None,
     ) -> None:
         ts = updated_at or _utc_now_iso()
@@ -193,8 +197,8 @@ class BriefingStorage:
                 """
                 INSERT INTO metrics_meta (
                     metric_id, name, group_id, group_name, symbol, market_tag,
-                    unit, currency, fetcher, sort_order, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    unit, currency, fetcher, sort_order, market_cap_usd, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(metric_id) DO UPDATE SET
                     name=excluded.name,
                     group_id=excluded.group_id,
@@ -205,6 +209,7 @@ class BriefingStorage:
                     currency=excluded.currency,
                     fetcher=excluded.fetcher,
                     sort_order=excluded.sort_order,
+                    market_cap_usd=COALESCE(excluded.market_cap_usd, metrics_meta.market_cap_usd),
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -218,9 +223,16 @@ class BriefingStorage:
                     currency,
                     fetcher,
                     sort_order,
+                    market_cap_usd,
                     ts,
                 ),
             )
+
+    def get_all_market_caps(self) -> dict[str, float]:
+        rows = self.conn.execute(
+            "SELECT metric_id, market_cap_usd FROM metrics_meta WHERE market_cap_usd IS NOT NULL AND market_cap_usd > 0"
+        ).fetchall()
+        return {str(r["metric_id"]): float(r["market_cap_usd"]) for r in rows}
 
     def upsert_metric_value(
         self,

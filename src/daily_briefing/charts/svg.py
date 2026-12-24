@@ -246,6 +246,18 @@ def _downsample_series(
     return [points[i] for i in selected_indices]
 
 
+def compact_price(val: float) -> str:
+    """Compact human-readable absolute price label for tight SVG Y-axes & range strings."""
+    abs_v = abs(val)
+    if abs_v >= 100_000:
+        return f"{val / 10_000:.1f}万"
+    if abs_v >= 1_000:
+        return f"{val:,.0f}"
+    if abs_v >= 100:
+        return f"{val:.1f}"
+    return f"{val:.2f}"
+
+
 def render_compact_curve_svg(
     points: list[MetricSeriesPoint],
     *,
@@ -256,15 +268,14 @@ def render_compact_curve_svg(
     multi_year: bool = False,
     window_start: str | None = None,
     window_end: str | None = None,
+    show_price_axis: bool = False,
     theme_name: str = "swiss",
 ) -> str:
     """Render an ultra-clean curve mapped by real calendar dates across [window_start, window_end].
 
-    When an asset has less history than the window (e.g., < 5 years), the X-axis still spans the
-    full [window_start, window_end] scale and the earlier missing portion remains cleanly blank.
+    When show_price_axis=True (e.g., single-stock 30-day loupe), displays exact high/low absolute
+    price ticks on the left Y-axis so the curve peaks/troughs align directly with real prices.
     """
-    from datetime import datetime
-
     palette = get_svg_theme(theme_name)
     if not points:
         return render_sparkline_svg(
@@ -289,26 +300,37 @@ def render_compact_curve_svg(
     total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
 
     plot_points = _downsample_series(points, max_points=140)
-    pad_x = 4.0
-    pad_top = 6.0
+    pad_left = 44.0 if show_price_axis else 4.0
+    pad_right = 6.0 if show_price_axis else 4.0
+    pad_top = 8.0 if show_price_axis else 6.0
     pad_bottom = 18.0
-    plot_w = width - 2 * pad_x
+    plot_w = width - pad_left - pad_right
     plot_h = height - pad_top - pad_bottom
 
     span = raw_max - raw_min
-    pad_v = max(abs(raw_max) * 0.02, 1.0) if span < 1e-9 else span * 0.10
-    vmin = raw_min - pad_v
-    if raw_min >= 0 and vmin < 0:
-        vmin = 0.0
-    vmax = raw_max + pad_v
+    if show_price_axis:
+        if span < 1e-9:
+            pad_v = max(abs(raw_max) * 0.01, 0.5)
+            vmin = raw_min - pad_v
+            vmax = raw_max + pad_v
+        else:
+            # Exact high/low bounds so top & bottom hairlines equal true 30d high & low prices
+            vmin = raw_min
+            vmax = raw_max
+    else:
+        pad_v = max(abs(raw_max) * 0.02, 1.0) if span < 1e-9 else span * 0.10
+        vmin = raw_min - pad_v
+        if raw_min >= 0 and vmin < 0:
+            vmin = 0.0
+        vmax = raw_max + pad_v
 
     coords: list[tuple[float, float]] = []
     for p in plot_points:
         p_dt = datetime.strptime(p.date, "%Y-%m-%d")
         x_ratio = (p_dt - axis_start_dt).days / total_span_days
         x_ratio = max(0.0, min(1.0, x_ratio))
-        x = pad_x + plot_w * x_ratio
-        y_ratio = (p.value - vmin) / (vmax - vmin)
+        x = pad_left + plot_w * x_ratio
+        y_ratio = (p.value - vmin) / max(vmax - vmin, 1e-9)
         y = pad_top + plot_h * (1.0 - y_ratio)
         coords.append((x, y))
 
@@ -322,6 +344,22 @@ def render_compact_curve_svg(
         f"最低 {format_number(raw_min)} / 最高 {format_number(raw_max)} / 最新 {format_number(full_values[-1])}"
     )
 
+    axis_markup = ""
+    if show_price_axis:
+        mid_y = pad_top + plot_h * 0.5
+        axis_markup = (
+            f'<line x1="{pad_left:.1f}" y1="{pad_top:.1f}" x2="{width - pad_right:.1f}" y2="{pad_top:.1f}" '
+            f'stroke="{palette.grid}" stroke-width="0.9" />'
+            f'<line x1="{pad_left:.1f}" y1="{mid_y:.1f}" x2="{width - pad_right:.1f}" y2="{mid_y:.1f}" '
+            f'stroke="{palette.grid}" stroke-width="0.8" stroke-dasharray="2.5 2.5" />'
+            f'<text x="{pad_left - 5:.1f}" y="{pad_top + 3.5:.1f}" text-anchor="end" '
+            f'font-size="9" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+            f"{escape(compact_price(raw_max))}</text>"
+            f'<text x="{pad_left - 5:.1f}" y="{baseline_y + 3:.1f}" text-anchor="end" '
+            f'font-size="9" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+            f"{escape(compact_price(raw_min))}</text>"
+        )
+
     series_markup = ""
     if len(coords) >= 2:
         line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
@@ -333,7 +371,7 @@ def render_compact_curve_svg(
         series_markup = (
             f'<polygon points="{area_pts}" fill="{color}" fill-opacity="{palette.fill_opacity}" />'
             f'<polyline points="{line_pts}" fill="none" stroke="{color}" '
-            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
+            f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />'
         )
 
     return (
@@ -341,16 +379,17 @@ def render_compact_curve_svg(
         f'width="100%" height="{height}" role="img" aria-label="{tip}" '
         f'style="display:block;width:100%;height:auto;">'
         f"<title>{tip}</title>"
-        f'<line x1="{pad_x:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_x:.1f}" y2="{baseline_y:.1f}" '
-        f'stroke="{palette.grid}" stroke-width="1" />'
+        + axis_markup
+        + f'<line x1="{pad_left:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_right:.1f}" y2="{baseline_y:.1f}" '
+        f'stroke="{palette.axis_line}" stroke-width="0.9" />'
         + series_markup
-        + f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="3.1" fill="{color}" '
-        f'stroke="{palette.dot_halo}" stroke-width="1.5" />'
-        f'<text x="{pad_x:.1f}" y="{height - 3:.1f}" text-anchor="start" '
-        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        + f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="2.9" fill="{color}" '
+        f'stroke="{palette.dot_halo}" stroke-width="1.4" />'
+        f'<text x="{pad_left:.1f}" y="{height - 3:.1f}" text-anchor="start" '
+        f'font-size="9" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
         f"{escape(start_lbl)}</text>"
-        f'<text x="{width - pad_x:.1f}" y="{height - 3:.1f}" text-anchor="end" '
-        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        f'<text x="{width - pad_right:.1f}" y="{height - 3:.1f}" text-anchor="end" '
+        f'font-size="9" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
         f"{escape(end_lbl)}</text>"
         f"</svg>"
     )

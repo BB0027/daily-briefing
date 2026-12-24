@@ -10,15 +10,23 @@ from ..ai.processors import normalize_rank_label
 from ..charts.svg import (
     DEFAULT_SERIES_PALETTE,
     OverlaySeries,
+    compact_price,
     format_number,
     pick_trend_color,
     render_compact_curve_svg,
     render_overlay_chart_svg,
 )
 from ..config import AppConfig
-from ..storage import BriefingStorage
+from ..storage import BriefingStorage, MetricSeriesPoint
 
 WEEKDAYS_ZH = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+
+BOARD_BENCHMARKS: dict[str, tuple[str, str]] = {
+    "us_market": ("sp500", "标普"),
+    "cn_market": ("sse", "上证"),
+    "hk_asia_market": ("hsi", "恒指"),
+    "gold": ("gold_comex", "国际金"),
+}
 
 
 def _format_signed(val: float | None, *, is_pct: bool = False) -> str:
@@ -30,6 +38,72 @@ def _format_signed(val: float | None, *, is_pct: bool = False) -> str:
     if is_pct:
         return f"{sign}{val:.2f}%"
     return f"{sign}{val:,.2f}"
+
+
+def _format_market_cap_usd(cap_usd: float | None) -> str:
+    """Format raw USD market cap concisely in 亿美元 / 万亿美元."""
+    if cap_usd is None or cap_usd <= 0:
+        return ""
+    yi = cap_usd / 1e8  # 亿美元
+    if yi >= 10_000:
+        return f"{yi / 10_000:.2f} 万亿"
+    if yi >= 100:
+        return f"{yi:,.0f} 亿"
+    return f"{yi:.1f} 亿"
+
+
+def _compute_relative_strength(
+    stock_pts: list[MetricSeriesPoint],
+    bench_pts: list[MetricSeriesPoint],
+    bench_short: str,
+    *,
+    up_color: str = "red",
+) -> tuple[str, str]:
+    """Compute relative strength ratio (stock_mult / bench_mult) over exact overlapping dates."""
+    if len(stock_pts) < 2 or len(bench_pts) < 2:
+        return "", "rs-flat"
+    s0_date = stock_pts[0].date
+    s0_val = stock_pts[0].value
+    s1_val = stock_pts[-1].value
+    if s0_val <= 0 or s1_val <= 0:
+        return "", "rs-flat"
+
+    # Match benchmark start on or right after stock's start date (fair for recent IPOs)
+    b_start_pt = next((p for p in bench_pts if p.date >= s0_date), None)
+    if b_start_pt is None or b_start_pt.value <= 0:
+        return "", "rs-flat"
+    b_end_val = bench_pts[-1].value
+    if b_end_val <= 0:
+        return "", "rs-flat"
+
+    stock_mult = s1_val / s0_val
+    bench_mult = b_end_val / b_start_pt.value
+    rs_ratio = stock_mult / bench_mult
+    excess_pct = (stock_mult - bench_mult) * 100.0
+    ratio_str = f"{rs_ratio:.1f}x" if rs_ratio >= 10 else f"{rs_ratio:.2f}x"
+    ex_sign = "+" if excess_pct > 0 else ""
+
+    if rs_ratio >= 1.03:
+        cls = "rs-up" if up_color == "red" else "rs-down"
+        return f"跑赢{bench_short} {ratio_str} ({ex_sign}{excess_pct:.0f}%)", cls
+    if rs_ratio <= 0.97:
+        cls = "rs-down" if up_color == "red" else "rs-up"
+        return f"跑输{bench_short} {ratio_str} ({ex_sign}{excess_pct:.0f}%)", cls
+    return f"持平{bench_short} {ratio_str}", "rs-flat"
+
+
+def _short_region_tag(market_tag: str, currency: str) -> str:
+    if currency == "USD":
+        return "美股"
+    if currency == "CNY":
+        return "A股"
+    if currency == "HKD":
+        return "港股"
+    if currency == "KRW":
+        return "韩股"
+    if currency == "JPY":
+        return "日股"
+    return market_tag or "—"
 
 
 def _delta_css_class(change_pct: float | None, *, up_color: str = "red") -> str:
@@ -77,7 +151,9 @@ def build_view_context(
     win_30d_start = (dt - timedelta(days=trend_days)).strftime("%Y-%m-%d")
     win_5y_start = (dt - timedelta(days=long_calendar_days)).strftime("%Y-%m-%d")
 
+    market_caps = storage.get_all_market_caps()
     market_sections: list[dict[str, Any]] = []
+    market_cap_rows: list[dict[str, Any]] = []
     all_series_ids: list[str] = []
     total_metrics_ok = 0
 
@@ -86,6 +162,9 @@ def build_view_context(
         overlay_5y_inputs: list[OverlaySeries] = []
         default_assigned = False
 
+        # Pre-load 5-year series for all items in this board so benchmark RS is exact
+        loaded_series: list[tuple[Any, str, list[MetricSeriesPoint], list[MetricSeriesPoint], bool, MetricSeriesPoint | None]] = []
+        series_5y_by_id: dict[str, list[MetricSeriesPoint]] = {}
         for idx, item in enumerate(group.items):
             series_color = item.color or DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
             series_30d, _ = storage.get_metric_series_by_window(
@@ -101,6 +180,14 @@ def build_view_context(
                 require_full_span=False,
             )
             latest = series_30d[-1] if series_30d else storage.get_latest_metric_on_or_before(item.id, briefing_date)
+            loaded_series.append((item, series_color, series_30d, series_5y, has_full_5y, latest))
+            if series_5y:
+                series_5y_by_id[item.id] = series_5y
+
+        bench_id, bench_short = BOARD_BENCHMARKS.get(group.id, ("", ""))
+        bench_series_5y = series_5y_by_id.get(bench_id, [])
+
+        for item, series_color, series_30d, series_5y, has_full_5y, latest in loaded_series:
             if latest is not None:
                 total_metrics_ok += 1
                 is_default = not default_assigned
@@ -127,14 +214,50 @@ def build_view_context(
                 curve_30d_svg = render_compact_curve_svg(
                     pts_30d,
                     color=series_color,
-                    width=230,
-                    height=74,
+                    width=256,
+                    height=86,
                     label=f"{item.name} 近{trend_days}日",
                     multi_year=False,
                     window_start=win_30d_start,
                     window_end=briefing_date,
+                    show_price_axis=True,
                     theme_name=theme_name,
                 )
+
+                # Absolute 5-year (or since-IPO) high/low range
+                vals_5y = [p.value for p in pts_5y]
+                range_prefix = f"{long_years}年" if has_full_5y else "上市来"
+                range_5y_fmt = f"{range_prefix} {compact_price(min(vals_5y))}–{compact_price(max(vals_5y))}"
+
+                # Relative strength vs board benchmark (or 5y total return for the benchmark itself)
+                if item.id != bench_id and bench_series_5y:
+                    rs_label, rs_class = _compute_relative_strength(
+                        pts_5y, bench_series_5y, bench_short, up_color=up_color
+                    )
+                elif len(pts_5y) >= 2 and pts_5y[0].value > 0:
+                    ret_5y = ((pts_5y[-1].value - pts_5y[0].value) / pts_5y[0].value) * 100.0
+                    rs_label = f"{range_prefix}累计 {_format_signed(ret_5y, is_pct=True)}"
+                    rs_class = "rs-up" if (ret_5y > 0 if up_color == "red" else ret_5y < 0) else "rs-down"
+                else:
+                    rs_label, rs_class = "", "rs-flat"
+
+                cap_usd = market_caps.get(item.id)
+                cap_fmt = _format_market_cap_usd(cap_usd)
+                if cap_usd and not item.is_index:
+                    market_cap_rows.append(
+                        {
+                            "id": item.id,
+                            "name": item.name,
+                            "color": series_color,
+                            "region_tag": _short_region_tag(item.market_tag, item.currency),
+                            "cap_usd": cap_usd,
+                            "cap_fmt": cap_fmt,
+                            "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
+                            "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
+                            "rs_label": rs_label,
+                            "rs_class": rs_class,
+                        }
+                    )
 
                 cards.append(
                     {
@@ -154,6 +277,10 @@ def build_view_context(
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                         "pct_30d_fmt": _format_signed(pct_30d, is_pct=True),
                         "delta_30d_class": _delta_css_class(pct_30d, up_color=up_color),
+                        "range_5y_fmt": range_5y_fmt,
+                        "rs_label": rs_label,
+                        "rs_class": rs_class,
+                        "market_cap_fmt": f"市值 {cap_fmt}美元" if cap_fmt else "",
                         "curve_30d_svg": curve_30d_svg,
                         "trade_date": latest.trade_date or latest.date,
                         "is_stale": (latest.date < briefing_date),
@@ -182,6 +309,10 @@ def build_view_context(
                         "delta_class": "delta-flat",
                         "pct_30d_fmt": "—",
                         "delta_30d_class": "delta-flat",
+                        "range_5y_fmt": "",
+                        "rs_label": "",
+                        "rs_class": "rs-flat",
+                        "market_cap_fmt": "",
                         "curve_30d_svg": "",
                         "trade_date": "—",
                         "is_stale": True,
@@ -221,6 +352,13 @@ def build_view_context(
             }
         )
 
+    # Sort unified USD market cap ranking descending and compute proportional bar widths
+    market_cap_rows.sort(key=lambda r: r["cap_usd"], reverse=True)
+    if market_cap_rows:
+        max_cap = market_cap_rows[0]["cap_usd"]
+        for row in market_cap_rows:
+            row["bar_pct"] = round(max(1.2, (row["cap_usd"] / max_cap) * 100.0), 2)
+
     # Custom metrics section (if any configured & enabled)
     enabled_custom = [cm for cm in config.custom_metrics if cm.enabled]
     if enabled_custom:
@@ -258,14 +396,19 @@ def build_view_context(
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                         "pct_30d_fmt": _format_signed(pct_30d, is_pct=True),
                         "delta_30d_class": _delta_css_class(pct_30d, up_color=up_color),
+                        "range_5y_fmt": "",
+                        "rs_label": "",
+                        "rs_class": "rs-flat",
+                        "market_cap_fmt": "",
                         "curve_30d_svg": render_compact_curve_svg(
                             series,
                             color=col,
-                            width=230,
-                            height=74,
+                            width=256,
+                            height=86,
                             label=cm.name,
                             window_start=win_30d_start,
                             window_end=briefing_date,
+                            show_price_axis=True,
                             theme_name=theme_name,
                         ),
                         "trade_date": latest.date,
@@ -369,6 +512,7 @@ def build_view_context(
         "ai_enabled": config.ai.enabled,
         "ai_model": config.ai.model if config.ai.enabled else "规则模式（未配置 AI_API_KEY）",
         "market_sections": market_sections,
+        "market_cap_rows": market_cap_rows,
         "all_series_ids": all_series_ids,
         "personnel_sections": personnel_sections,
         "run_logs": run_logs,

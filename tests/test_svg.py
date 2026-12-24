@@ -140,4 +140,26 @@ def test_overlay_chart_log_scale_and_proportional_short_series() -> None:
     assert float(m.group(1)) > 880.0
 
 
+def test_compact_curve_with_absolute_price_axis() -> None:
+    pts = [
+        MetricSeriesPoint(date="2026-11-24", value=615.2),
+        MetricSeriesPoint(date="2026-12-10", value=782.4),
+        MetricSeriesPoint(date="2026-12-24", value=770.9),
+    ]
+    svg = render_compact_curve_svg(
+        pts,
+        color="#7c3aed",
+        width=256,
+        height=86,
+        label="美光科技 近30日",
+        window_start="2026-11-24",
+        window_end="2026-12-24",
+        show_price_axis=True,
+    )
+    assert ">782.4<" in svg
+    assert ">615.2<" in svg
+    assert ">11-24<" in svg and ">12-24<" in svg
+
+
+
 

@@ -23,6 +23,7 @@ class MarketFetchResult:
     prev_value: float | None = None
     change_abs: float | None = None
     change_pct: float | None = None
+    market_cap_usd: float | None = None
     fetcher_used: str = "yfinance"
     duration_ms: int = 0
     error: str = ""

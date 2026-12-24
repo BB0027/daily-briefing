@@ -12,7 +12,7 @@ from .ai.client import OpenAICompatClient
 from .ai.processors import extract_metric_with_ai, extract_personnel_with_ai
 from .config import AppConfig
 from .fetchers.browser import PlaywrightBrowserManager
-from .fetchers.market import fetch_market_item
+from .fetchers.market import fetch_fx_rates_to_usd, fetch_market_item
 from .fetchers.web import fetch_custom_metric, fetch_personnel_articles
 from .renderer.html import render_static_site
 from .storage import BriefingStorage
@@ -70,11 +70,21 @@ def run_pipeline(
     ) as browser:
         # 1. Financial markets (direct mode, zero AI)
         if not only_personnel:
+            fx_rates = fetch_fx_rates_to_usd()
             sort_idx = 0
             for group in config.market_groups:
                 for item in group.items:
                     sort_idx += 1
                     total_sources += 1
+                    existing_cnt = storage.count_metric_values(item.id)
+                    need_long = existing_cnt < 250
+                    fetch_period = "6y" if need_long else "15d"
+                    res = fetch_market_item(
+                        item,
+                        period=fetch_period,
+                        need_long_history=need_long,
+                        fx_rates=fx_rates,
+                    )
                     storage.upsert_metric_meta(
                         metric_id=item.id,
                         name=item.name,
@@ -84,17 +94,9 @@ def run_pipeline(
                         market_tag=item.market_tag,
                         unit=item.unit,
                         currency=item.currency,
-                        fetcher="yfinance",
+                        fetcher=res.fetcher_used if res.ok else "yfinance",
                         sort_order=sort_idx,
-                    )
-
-                    existing_cnt = storage.count_metric_values(item.id)
-                    need_long = existing_cnt < 250
-                    fetch_period = "6y" if need_long else "15d"
-                    res = fetch_market_item(
-                        item,
-                        period=fetch_period,
-                        need_long_history=need_long,
+                        market_cap_usd=res.market_cap_usd,
                     )
                     if res.ok and res.history:
                         metrics_ok += 1
@@ -103,7 +105,11 @@ def run_pipeline(
                             metric_id=item.id,
                             history=res.history,
                             source_mode="direct",
-                            meta={"symbol_used": res.symbol_used, "fetcher": res.fetcher_used},
+                            meta={
+                                "symbol_used": res.symbol_used,
+                                "fetcher": res.fetcher_used,
+                                **({"market_cap_usd": res.market_cap_usd} if res.market_cap_usd else {}),
+                            },
                             fallback_prev_for_single=res.prev_value,
                         )
 

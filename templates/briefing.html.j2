@@ -242,9 +242,10 @@
 
     .readout-item {
       grid-area: 1 / 1;
-      display: inline-flex;
-      align-items: baseline;
-      gap: 9px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
       opacity: 0;
       visibility: hidden;
       transition: opacity 0.14s ease;
@@ -254,6 +255,28 @@
       opacity: 1;
       visibility: visible;
     }
+
+    .readout-main {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 9px;
+    }
+
+    .readout-sub {
+      display: inline-flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .rs-sep { opacity: 0.45; }
+    .rs-up { color: var(--red); font-weight: 600; }
+    .rs-down { color: var(--green); font-weight: 600; }
+    .rs-flat { color: var(--ink-muted); font-weight: 500; }
 
     .swatch-lg {
       display: inline-block;
@@ -394,7 +417,7 @@
       position: absolute;
       top: 10px;
       left: 58px;
-      width: 244px;
+      width: 274px;
       display: grid;
       pointer-events: none;
       z-index: 4;
@@ -685,16 +708,119 @@
     .status-error { color: var(--red); font-weight: 600; }
     .mono { font-family: var(--font-mono); font-size: 12px; }
 
+    /* =========================================================================
+       Unified USD Market Cap Ranking Board (Swiss Horizontal Bars)
+       ========================================================================= */
+    .cap-board {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 20px 24px 18px;
+    }
+
+    .cap-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .cap-unit {
+      font-size: 12px;
+      color: var(--ink-subtle);
+    }
+
+    .cap-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .cap-row {
+      display: grid;
+      grid-template-columns: 142px minmax(80px, 1fr) 92px 66px;
+      align-items: center;
+      gap: 14px;
+      padding: 6px 8px;
+      margin: 0 -8px;
+      border-radius: var(--radius-sm);
+      transition: background-color 0.14s ease;
+    }
+    .cap-row:hover {
+      background: var(--surface-hover);
+    }
+
+    .cap-name-cell {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .cap-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cap-region {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--ink-subtle);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 0 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+
+    .cap-track {
+      height: 10px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .cap-bar {
+      height: 100%;
+      border-radius: 999px;
+      opacity: 0.85;
+    }
+
+    .cap-val {
+      text-align: right;
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .cap-delta {
+      text-align: right;
+    }
+
     @media (max-width: 780px) {
       .board-head { align-items: flex-start; }
       .readout-stage { justify-items: start; }
-      .loupe-stage { width: 210px; left: 48px; }
+      .readout-item { align-items: flex-start; }
+      .readout-sub { justify-content: flex-start; }
+      .loupe-stage { width: 236px; left: 48px; }
     }
 
     @media (max-width: 600px) {
       .container { padding: 20px 14px 48px; }
       .market-board { padding: 16px 14px; }
+      .cap-board { padding: 16px 14px; }
       .readout-price { font-size: 20px; }
+      .cap-row {
+        grid-template-columns: 118px minmax(50px, 1fr) 78px;
+        gap: 10px;
+      }
+      .cap-delta { display: none; }
       .loupe-stage {
         position: static;
         width: 100%;
@@ -737,17 +863,34 @@
           <div class="readout-stage" aria-live="polite">
             {% for card in sec.cards %}
             <div class="readout-item {% if card.is_default %}is-default{% endif %}" data-series="{{ card.id }}">
-              {% if card.is_index %}
-                <span class="swatch-dash-lg" style="color: {{ card.color }};"></span>
-              {% else %}
-                <span class="swatch-lg" style="background: {{ card.color }};"></span>
+              <div class="readout-main">
+                {% if card.is_index %}
+                  <span class="swatch-dash-lg" style="color: {{ card.color }};"></span>
+                {% else %}
+                  <span class="swatch-lg" style="background: {{ card.color }};"></span>
+                {% endif %}
+                <span class="readout-name">{{ card.name }}</span>
+                <span class="readout-price">{{ card.value_fmt }}</span>
+                {% if card.currency %}
+                  <span class="readout-ccy">{{ card.currency }}</span>
+                {% endif %}
+                <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
+              </div>
+              {% if card.range_5y_fmt or card.rs_label or card.market_cap_fmt %}
+              <div class="readout-sub">
+                {% if card.range_5y_fmt %}
+                  <span>{{ card.range_5y_fmt }}</span>
+                {% endif %}
+                {% if card.rs_label %}
+                  {% if card.range_5y_fmt %}<span class="rs-sep">·</span>{% endif %}
+                  <span class="{{ card.rs_class }}">{{ card.rs_label }}</span>
+                {% endif %}
+                {% if card.market_cap_fmt %}
+                  <span class="rs-sep">·</span>
+                  <span>{{ card.market_cap_fmt }}</span>
+                {% endif %}
+              </div>
               {% endif %}
-              <span class="readout-name">{{ card.name }}</span>
-              <span class="readout-price">{{ card.value_fmt }}</span>
-              {% if card.currency %}
-                <span class="readout-ccy">{{ card.currency }}</span>
-              {% endif %}
-              <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
             </div>
             {% endfor %}
           </div>
@@ -805,6 +948,35 @@
       </div>
     </section>
     {% endfor %}
+
+    {% if market_cap_rows %}
+    <section class="section" id="group-market_cap">
+      <div class="cap-board">
+        <div class="cap-head">
+          <h2 class="board-title">总市值格局</h2>
+          <span class="cap-unit">美元口径 · 实时汇率</span>
+        </div>
+        <div class="cap-list">
+          {% for row in market_cap_rows %}
+          <div class="cap-row">
+            <div class="cap-name-cell">
+              <span class="swatch" style="background: {{ row.color }};"></span>
+              <span class="cap-name">{{ row.name }}</span>
+              <span class="cap-region">{{ row.region_tag }}</span>
+            </div>
+            <div class="cap-track" aria-hidden="true">
+              <div class="cap-bar" style="width: {{ row.bar_pct }}%; background: {{ row.color }};"></div>
+            </div>
+            <span class="cap-val">{{ row.cap_fmt }}</span>
+            <span class="cap-delta">
+              <span class="delta-pill {{ row.delta_class }}">{{ row.change_pct_fmt }}</span>
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+    {% endif %}
 
     {% for psec in personnel_sections %}
     <section class="section" id="personnel-{{ psec.scope }}">

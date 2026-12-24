@@ -15,16 +15,29 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
 
     with BriefingStorage(cfg.db_path) as store:
         store.upsert_metric_meta(
+            metric_id="sp500",
+            name="标普 500",
+            group_id="us_market",
+            group_name="美股",
+            symbol="^GSPC",
+            market_tag="美股",
+            currency="USD",
+        )
+        store.upsert_metric_value(metric_id="sp500", date="2026-12-23", value=7000.0)
+        store.upsert_metric_value(metric_id="sp500", date="2026-12-24", value=7070.0)
+
+        store.upsert_metric_meta(
             metric_id="nvda",
-            name="英伟达 NVIDIA",
-            group_id="ai_giants",
-            group_name="AI 核心巨头",
+            name="英伟达",
+            group_id="us_market",
+            group_name="美股",
             symbol="NVDA",
             market_tag="NASDAQ",
             currency="USD",
+            market_cap_usd=3_420_000_000_000.0,
         )
         store.upsert_metric_value(metric_id="nvda", date="2026-12-23", value=140.0)
-        store.upsert_metric_value(metric_id="nvda", date="2026-12-24", value=143.5)
+        store.upsert_metric_value(metric_id="nvda", date="2026-12-24", value=154.0)
 
         store.upsert_personnel_event(
             PersonnelRecord(
@@ -48,7 +61,7 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
         )
         store.record_briefing_day(
             date="2026-12-24",
-            metrics_count=1,
+            metrics_count=2,
             new_personnel_count=1,
             ok_sources=2,
             total_sources=2,
@@ -72,13 +85,17 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "<script" not in archive_day_html.lower()
     assert "<script" not in archive_idx_html.lower()
 
-    # Contains inline SVG overlay curves, dynamic readout switch CSS, rank badges, and 5-year axis 2021..2026
+    # Contains inline SVG overlay curves, dynamic readout switch CSS, RS, market cap board, rank badges
     assert "<svg" in index_html
     assert "英伟达" in index_html
     assert "测试干部" in index_html
     assert "badge-rank" in index_html
     assert "副部级" in index_html
     assert "readout-stage" in index_html
+    assert "readout-sub" in index_html
+    assert "跑赢标普" in index_html
+    assert "总市值格局" in index_html
+    assert "3.42 万亿" in index_html
     assert ':has([data-series="nvda"]:hover)' in index_html
     assert ">2021<" in index_html
     assert ">2026<" in index_html
