@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ site.title }} · {{ briefing_date }}</title>
+  <style>
+    :root {
+      --bg: #f6f4ee;
+      --paper: #ffffff;
+      --paper-soft: #fbfaf6;
+      --ink: #1a1a18;
+      --ink-muted: #605d54;
+      --ink-subtle: #8b877c;
+      --border: #e5e1d6;
+      --border-strong: #d3cec0;
+      --accent: #1d4e89;
+      --red: #c93b2b;
+      --red-bg: #fdf1ef;
+      --green: #1c7c54;
+      --green-bg: #eef8f3;
+      --amber: #a86400;
+      --amber-bg: #fef7e8;
+      --flat: #5f6670;
+      --flat-bg: #f1f2f4;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+        "Microsoft YaHei", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 24px 18px 48px;
+    }
+
+    /* Masthead */
+    .masthead {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--ink);
+      border-radius: 8px;
+      padding: 22px 24px 18px;
+      margin-bottom: 20px;
+    }
+
+    .masthead-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .brand-sub {
+      margin: 4px 0 0;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+
+    .date-block {
+      text-align: right;
+    }
+
+    .date-main {
+      font-size: 20px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+
+    .date-sub {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    /* Quick stats strip */
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--paper-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+    .dot-ok { background: var(--green); }
+    .dot-warn { background: var(--amber); }
+    .dot-err { background: var(--red); }
+
+    /* Pure-HTML anchor nav */
+    .nav-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+      font-size: 13px;
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .nav-links a {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .archive-nav {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .btn-link {
+      display: inline-block;
+      padding: 3px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      background: var(--paper-soft);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+    .btn-link:hover {
+      background: var(--bg);
+      text-decoration: none;
+    }
+
+    /* Section Headers */
+    .section {
+      margin-top: 26px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      border-bottom: 2px solid var(--ink);
+      padding-bottom: 6px;
+      margin-bottom: 14px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .section-desc {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .group-note {
+      margin: 0 0 12px;
+      padding: 8px 12px;
+      background: var(--paper-soft);
+      border-left: 3px solid var(--border-strong);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      border-radius: 0 4px 4px 0;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+      gap: 12px;
+    }
+
+    .kpi-card {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 15px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .kpi-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .kpi-name {
+      font-weight: 650;
+      font-size: 14.5px;
+      color: var(--ink);
+      line-height: 1.3;
+    }
+
+    .kpi-symbol {
+      font-size: 11.5px;
+      color: var(--ink-subtle);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      margin-top: 1px;
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--ink-muted);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .kpi-value-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 10px 0 6px;
+    }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 750;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-currency {
+      font-size: 11.5px;
+      color: var(--ink-subtle);
+      margin-left: 3px;
+      font-weight: 500;
+    }
+
+    .delta-pill {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 650;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .delta-red { color: var(--red); background: var(--red-bg); }
+    .delta-green { color: var(--green); background: var(--green-bg); }
+    .delta-flat { color: var(--flat); background: var(--flat-bg); }
+
+    .kpi-spark {
+      margin: 4px 0 6px;
+    }
+
+    .kpi-foot {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-subtle);
+      font-variant-numeric: tabular-nums;
+      border-top: 1px solid #f0ede5;
+      padding-top: 6px;
+    }
+
+    /* Full Trend Charts Grid */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+      gap: 14px;
+    }
+
+    .chart-card {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px 12px;
+    }
+
+    .chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .chart-title {
+      font-weight: 650;
+      font-size: 14.5px;
+    }
+
+    .chart-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Personnel Section */
+    .personnel-list {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .personnel-item {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .personnel-item:last-child {
+      border-bottom: none;
+    }
+
+    .personnel-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 5px;
+    }
+
+    .badge-new {
+      background: var(--red);
+      color: #ffffff;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 3px;
+      letter-spacing: 0.04em;
+    }
+
+    .badge-region {
+      background: #edf3fa;
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 4px;
+    }
+
+    .badge-rank {
+      background: var(--amber-bg);
+      color: var(--amber);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 4px;
+    }
+
+    .badge-mode {
+      font-size: 11px;
+      color: var(--ink-subtle);
+      border: 1px solid var(--border);
+      padding: 0px 6px;
+      border-radius: 4px;
+    }
+
+    .personnel-date {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--ink-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .personnel-headline {
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--ink);
+      margin: 2px 0;
+    }
+
+    .personnel-detail {
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      margin: 3px 0 0;
+    }
+
+    .personnel-source {
+      margin-top: 5px;
+      font-size: 12px;
+      color: var(--ink-subtle);
+    }
+
+    .empty-state {
+      background: var(--paper);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 20px;
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: 13.5px;
+    }
+
+    /* Health Table */
+    .table-wrap {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.8px;
+    }
+
+    th, td {
+      padding: 8px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--paper-soft);
+      font-weight: 650;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .status-ok { color: var(--green); font-weight: 650; }
+    .status-degraded { color: var(--amber); font-weight: 650; }
+    .status-error { color: var(--red); font-weight: 650; }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    footer {
+      margin-top: 34px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border-strong);
+      font-size: 12.5px;
+      color: var(--ink-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    @media (max-width: 640px) {
+      .container { padding: 14px 12px 36px; }
+      .masthead { padding: 16px; }
+      .date-block { text-align: left; }
+      .charts-grid { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="masthead">
+      <div class="masthead-top">
+        <div>
+          <h1 class="brand-title">{{ site.title }}</h1>
+          <p class="brand-sub">{{ site.subtitle }}</p>
+        </div>
+        <div class="date-block">
+          <div class="date-main">{{ briefing_date }}</div>
+          <div class="date-sub">{{ weekday_zh }} · {{ up_color_label }}</div>
+        </div>
+      </div>
+
+      <div class="meta-strip">
+        <span class="meta-pill">
+          <span class="dot dot-ok"></span>
+          数值追踪 <strong>{{ summary_stats.metrics_ok }}</strong> 项
+        </span>
+        <span class="meta-pill">
+          <span class="dot {% if summary_stats.new_personnel > 0 %}dot-warn{% else %}dot-ok{% endif %}"></span>
+          今日新增人事 <strong>{{ summary_stats.new_personnel }}</strong> 条
+        </span>
+        <span class="meta-pill">
+          <span class="dot {% if summary_stats.error_sources > 0 %}dot-err{% elif summary_stats.degraded_sources > 0 %}dot-warn{% else %}dot-ok{% endif %}"></span>
+          数据源可达 <strong>{{ summary_stats.ok_sources + summary_stats.degraded_sources }}/{{ summary_stats.total_sources }}</strong>
+        </span>
+        <span class="meta-pill">
+          提取引擎：<strong>{{ ai_model }}</strong>
+        </span>
+      </div>
+
+      <nav class="nav-bar" aria-label="页面导航">
+        <div class="nav-links">
+          {% for sec in market_sections %}
+            <a href="#group-{{ sec.id }}">{{ sec.name }}</a>
+          {% endfor %}
+          {% if trend_charts %}
+            <a href="#trend-charts">30 日走势</a>
+          {% endif %}
+          {% for psec in personnel_sections %}
+            <a href="#personnel-{{ psec.scope }}">{{ psec.title }}</a>
+          {% endfor %}
+          <a href="#source-health">采集状态</a>
+        </div>
+        <div class="archive-nav">
+          {% if is_archive_page %}
+            <a class="btn-link" href="{{ root_prefix }}index.html">最新一期</a>
+          {% endif %}
+          {% if prev_date %}
+            <a class="btn-link" href="{{ root_prefix }}archive/{{ prev_date }}.html">← {{ prev_date }}</a>
+          {% endif %}
+          {% if next_date %}
+            <a class="btn-link" href="{{ root_prefix }}archive/{{ next_date }}.html">{{ next_date }} →</a>
+          {% endif %}
+          <a class="btn-link" href="{{ root_prefix }}archive/index.html">往期归档</a>
+        </div>
+      </nav>
+    </header>
+
+    {% for sec in market_sections %}
+    <section class="section" id="group-{{ sec.id }}">
+      <div class="section-head">
+        <h2 class="section-title">{{ sec.name }}</h2>
+        <span class="section-desc">{{ sec.description }}</span>
+      </div>
+      {% if sec.note %}
+      <p class="group-note">{{ sec.note }}</p>
+      {% endif %}
+      <div class="kpi-grid">
+        {% for card in sec.cards %}
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-name">{{ card.name }}</div>
+              <div class="kpi-symbol">{{ card.symbol }}</div>
+            </div>
+            {% if card.market_tag %}
+              <span class="tag">{{ card.market_tag }}</span>
+            {% endif %}
+          </div>
+
+          <div class="kpi-value-row">
+            <div>
+              <span class="kpi-value">{{ card.value_fmt }}</span>
+              {% if card.currency or card.unit %}
+                <span class="kpi-currency">{{ card.currency or card.unit }}</span>
+              {% endif %}
+            </div>
+            <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
+          </div>
+
+          <div class="kpi-spark">
+            {{ card.sparkline_svg | safe }}
+          </div>
+
+          <div class="kpi-foot">
+            <span>日变动 {{ card.change_abs_fmt }}</span>
+            <span>
+              {% if card.has_data %}
+                {% if card.period_pct_fmt %}
+                  {{ card.period_days }}日 {{ card.period_pct_fmt }} ·
+                {% endif %}
+                {{ card.trade_date }}
+              {% else %}
+                获取失败
+              {% endif %}
+            </span>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+
+    {% if trend_charts %}
+    <section class="section" id="trend-charts">
+      <div class="section-head">
+        <h2 class="section-title">历史走势细览（近 {{ site.trend_days }} 个数据点）</h2>
+        <span class="section-desc">纯内联 SVG 矢量渲染 · 零 JS · 支持离线与邮件转发</span>
+      </div>
+      <div class="charts-grid">
+        {% for ch in trend_charts %}
+        <div class="chart-card">
+          <div class="chart-head">
+            <div>
+              <span class="chart-title">{{ ch.name }}</span>
+              <span class="kpi-symbol"> {{ ch.symbol }}</span>
+            </div>
+            <div class="chart-sub">
+              最新 <strong>{{ ch.value_fmt }}</strong> {{ ch.currency }}
+              · 区间 <span class="delta-pill {{ ch.period_delta_class }}" style="padding:1px 5px;font-size:11px;">{{ ch.period_pct_fmt }}</span>
+            </div>
+          </div>
+          {{ ch.svg | safe }}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% for psec in personnel_sections %}
+    <section class="section" id="personnel-{{ psec.scope }}">
+      <div class="section-head">
+        <h2 class="section-title">{{ psec.title }}</h2>
+        <span class="section-desc">近 {{ site.personnel_lookback_days }} 天去重展示 · 今日新增 {{ psec.new_count }} 条</span>
+      </div>
+      {% if psec.description %}
+      <p class="group-note">{{ psec.description }}</p>
+      {% endif %}
+
+      {% if psec.events %}
+      <div class="personnel-list">
+        {% for ev in psec.events %}
+        <article class="personnel-item">
+          <div class="personnel-top">
+            {% if ev.is_new %}
+              <span class="badge-new">NEW</span>
+            {% endif %}
+            <span class="badge-region">{{ ev.sub_region or ev.scope_label }}</span>
+            <span class="badge-rank">{{ ev.rank_level }}</span>
+            <span class="badge-mode">{{ 'AI 提取' if ev.extracted_by == 'ai' else '规则提取' }}</span>
+            <span class="personnel-date">{{ ev.published_date or ev.first_seen_date }}</span>
+          </div>
+
+          <div class="personnel-headline">
+            <a href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
+              {% if ev.person_name and ev.person_name != '详见公告' %}
+                {{ ev.person_name }}：{{ ev.title_change }}
+              {% else %}
+                {{ ev.headline }}
+              {% endif %}
+            </a>
+          </div>
+
+          {% if ev.summary and ev.summary != ev.headline %}
+          <p class="personnel-detail">{{ ev.summary }}</p>
+          {% endif %}
+
+          <div class="personnel-source">
+            来源：{{ ev.source_name }} · 首次收录：{{ ev.first_seen_date }}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty-state">
+        近 {{ site.personnel_lookback_days }} 天内暂未匹配到符合门槛的新增任免公告（可在下方「采集状态」核查各政务站点连通情况）。
+      </div>
+      {% endif %}
+    </section>
+    {% endfor %}
+
+    <section class="section" id="source-health">
+      <div class="section-head">
+        <h2 class="section-title">数据源采集状态</h2>
+        <span class="section-desc">单源独立容错 · 任一站点超时不阻塞整份简报构建</span>
+      </div>
+      {% if run_logs %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>数据源</th>
+              <th>分类</th>
+              <th>状态</th>
+              <th>采集引擎</th>
+              <th>条数</th>
+              <th>耗时</th>
+              <th>备注</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for log in run_logs %}
+            <tr>
+              <td>{{ log.source_name }}</td>
+              <td>{{ log.category }}</td>
+              <td>
+                {% if log.status == 'ok' %}
+                  <span class="status-ok">正常</span>
+                {% elif log.status == 'degraded' %}
+                  <span class="status-degraded">正常(无匹配)</span>
+                {% else %}
+                  <span class="status-error">失败</span>
+                {% endif %}
+              </td>
+              <td class="mono">{{ log.fetcher_used or '—' }}</td>
+              <td class="mono">{{ log.items_count }}</td>
+              <td class="mono">{{ log.duration_ms }}ms</td>
+              <td>{{ log.message or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">暂无当日采集日志。</div>
+      {% endif %}
+    </section>
+
+    <footer>
+      <div>生成时间：{{ generated_at }}（{{ site.timezone }}）· 数据持久层：SQLite (`data/briefing.db`)</div>
+      <div>
+        <a href="{{ root_prefix }}archive/index.html">查看全部往期简报 →</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

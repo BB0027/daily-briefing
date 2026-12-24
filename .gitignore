@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.local
+
+# Generated static site (built in CI / GitHub Pages)
+dist/
+
+# SQLite transient journal files (keep data/briefing.db tracked!)
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
+# Logs & OS
+*.log
+.DS_Store

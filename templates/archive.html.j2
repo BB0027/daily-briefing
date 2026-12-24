@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>往期归档 · {{ site.title }}</title>
+  <style>
+    body {
+      margin: 0;
+      background: #f6f4ee;
+      color: #1a1a18;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 28px 18px 48px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e1d6;
+      border-top: 4px solid #1a1a18;
+      border-radius: 8px;
+      padding: 22px 24px;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid #e5e1d6;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 22px; }
+    a { color: #1d4e89; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td {
+      padding: 10px 8px;
+      border-bottom: 1px solid #ece8dd;
+      text-align: left;
+      font-variant-numeric: tabular-nums;
+    }
+    th { color: #605d54; font-weight: 600; }
+    .pill {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-size: 12px;
+      background: #f6f4ee;
+      border: 1px solid #e5e1d6;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="head">
+        <h1>{{ site.title }} · 往期归档</h1>
+        <a href="../index.html">← 返回最新一期 ({{ latest_date }})</a>
+      </div>
+
+      {% if days %}
+      <table>
+        <thead>
+          <tr>
+            <th>简报日期</th>
+            <th>追踪指标</th>
+            <th>新增人事</th>
+            <th>数据源健康</th>
+            <th>模式</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for day in days %}
+          <tr>
+            <td><strong><a href="{{ day.date }}.html">{{ day.date }}</a></strong></td>
+            <td>{{ day.metrics_count }} 项</td>
+            <td>{{ day.new_personnel_count }} 条</td>
+            <td>{{ day.ok_sources }}/{{ day.total_sources }}</td>
+            <td><span class="pill">{{ 'AI+规则' if day.ai_enabled else '规则模式' }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>暂无归档记录。</p>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

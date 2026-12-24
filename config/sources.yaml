@@ -1,0 +1,328 @@
+# Daily Briefing Configuration
+# All data sources, display rules, and AI processing modes are declared here.
+
+site:
+  title: "每日简报 · Daily Briefing"
+  subtitle: "全球标志性指数 · AI & Voyager 焦点股价 · 全国/湖南政务人事追踪"
+  timezone: "Asia/Shanghai"
+  # "red" = 红涨绿跌（A股习惯） | "green" = 绿涨红跌（国际习惯）
+  up_color: "red"
+  trend_days: 30
+  personnel_lookback_days: 14
+  archive_limit: 90
+
+paths:
+  db_path: "data/briefing.db"
+  dist_dir: "dist"
+  templates_dir: "templates"
+
+ai:
+  # Unified OpenAI-compatible protocol (DeepSeek / Qwen / OpenAI / Gemini OpenAI-compat / OpenRouter)
+  base_url_env: "AI_BASE_URL"
+  api_key_env: "AI_API_KEY"
+  model_env: "AI_MODEL"
+  default_base_url: "https://api.deepseek.com/v1"
+  default_model: "deepseek-chat"
+  timeout_seconds: 45
+  max_articles_per_source: 8
+  temperature: 0.1
+
+# ---------------------------------------------------------------------------
+# 1. Financial Metrics (direct mode, zero AI, auto-backfills 30d history)
+# ---------------------------------------------------------------------------
+markets:
+  - id: "indices"
+    name: "核心市场指数"
+    description: "美股、港股、A股标志性指数收盘追踪（历史 30 日走势）"
+    items:
+      - id: "sp500"
+        name: "标普 500"
+        symbol: "^GSPC"
+        market_tag: "美股"
+        currency: "USD"
+      - id: "nasdaq"
+        name: "纳斯达克综合"
+        symbol: "^IXIC"
+        market_tag: "美股"
+        currency: "USD"
+      - id: "dow"
+        name: "道琼斯工业"
+        symbol: "^DJI"
+        market_tag: "美股"
+        currency: "USD"
+      - id: "hsi"
+        name: "恒生指数"
+        symbol: "^HSI"
+        market_tag: "港股"
+        currency: "HKD"
+      - id: "hstech"
+        name: "恒生科技"
+        symbol: "HSTECH.HK"
+        fallback_symbols: ["3033.HK"]
+        market_tag: "港股"
+        currency: "HKD"
+      - id: "sse"
+        name: "上证指数"
+        symbol: "000001.SS"
+        market_tag: "A股"
+        currency: "CNY"
+      - id: "csi300"
+        name: "沪深 300"
+        symbol: "000300.SS"
+        market_tag: "A股"
+        currency: "CNY"
+      - id: "chinext"
+        name: "创业板指"
+        symbol: "399006.SZ"
+        market_tag: "A股"
+        currency: "CNY"
+
+  - id: "ai_giants"
+    name: "AI 核心巨头"
+    description: "英伟达、Anthropic、微软（Azure）、Google（Alphabet）股价追踪"
+    note: "Azure 为微软业务板块，追踪母公司 MSFT；Anthropic 已于 2026 年 11 月在纳斯达克上市（代码 ANT）；OpenAI 截至目前尚未公开上市。"
+    items:
+      - id: "nvda"
+        name: "英伟达 NVIDIA"
+        symbol: "NVDA"
+        market_tag: "NASDAQ"
+        currency: "USD"
+      - id: "ant"
+        name: "Anthropic"
+        symbol: "ANT"
+        market_tag: "NASDAQ"
+        currency: "USD"
+      - id: "msft"
+        name: "微软 (Azure)"
+        symbol: "MSFT"
+        market_tag: "NASDAQ"
+        currency: "USD"
+      - id: "googl"
+        name: "Google (Alphabet)"
+        symbol: "GOOGL"
+        market_tag: "NASDAQ"
+        currency: "USD"
+
+  - id: "voyager_partners"
+    name: "OpenAI Voyager 计划上市合作方"
+    description: "追踪 OpenAI Voyager（GPT-Ada）定向合作计划中已公开上市的企业股价"
+    note: "Voyager 公开合作方中的 Epic Games、Higgsfield、Diode Computers 目前尚未公开上市，暂不计入二级市场股价追踪。"
+    items:
+      - id: "amd"
+        name: "AMD"
+        symbol: "AMD"
+        market_tag: "NASDAQ"
+        currency: "USD"
+      - id: "shop"
+        name: "Shopify"
+        symbol: "SHOP"
+        market_tag: "NASDAQ"
+        currency: "USD"
+      - id: "ddog"
+        name: "Datadog"
+        symbol: "DDOG"
+        market_tag: "NASDAQ"
+        currency: "USD"
+      - id: "mazda"
+        name: "马自达 Mazda"
+        symbol: "7261.T"
+        fallback_symbols: ["MZDAY"]
+        market_tag: "TSE"
+        currency: "JPY"
+
+# ---------------------------------------------------------------------------
+# 2. Optional Custom Web / Playwright Numeric Metrics
+#    Add any JS-rendered e-commerce price, ranking, or GitHub metric here.
+#    Supports mode: "direct" (CSS + regex) or "ai_extract" (LLM JSON Schema).
+# ---------------------------------------------------------------------------
+custom_metrics: []
+# Example (uncomment to enable):
+#   - id: "example_repo_stars"
+#     name: "示例项目 GitHub Stars"
+#     group_id: "custom"
+#     group_name: "平台指标"
+#     url: "https://github.com/astral-sh/uv"
+#     fetcher: "web"
+#     fallback_playwright: true
+#     mode: "direct"
+#     selector: "#repo-stars-counter-star"
+#     regex: "([\\d,\\.]+)"
+#     unit: "stars"
+#     enabled: true
+
+# ---------------------------------------------------------------------------
+# 3. Government Personnel Changes (Web/Playwright + LLM extraction + dedup)
+# ---------------------------------------------------------------------------
+personnel_scopes:
+  national_vice_ministerial:
+    title: "全国副部级及以上职位变动"
+    description: "覆盖中经网省部级/中央任免与人民网组织人事频道，按行政级别筛选并去重入库"
+  hunan_local:
+    title: "湖南处级及以上职位变动（含长沙市、浏阳市）"
+    description: "覆盖湖南省政府人事任免、省委组织部红星网、红网政务/长沙站、中经网地方人事（湖南过滤）及浏阳市政府网"
+
+personnel_sources:
+  # --- 全国副部级及以上 ---
+  - id: "ce_sbj"
+    name: "中国经济网 · 省部级任免"
+    scope: "national_vice_ministerial"
+    scope_label: "全国省部级"
+    url: "http://district.ce.cn/zt/rwk/rw/sbj/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任", "免", "当选", "辞去", "兼任", "调任", "出任", "补选", "公示", "省长", "书记", "部长", "常委", "主任", "院长", "检察长", "主席", "市长"]
+    exclude_keywords: ["更多", "首页", "人物库", "地方党政", "中直机构", "部委人物", "返回", "专题"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 10
+    enabled: true
+
+  - id: "ce_zyrm"
+    name: "中国经济网 · 中央任免"
+    scope: "national_vice_ministerial"
+    scope_label: "中央部委"
+    url: "http://www.ce.cn/ztpd/xwzt/rwk/zyrm/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["国务院任免", "任", "免", "出任", "兼任", "当选", "部长", "局长", "主任", "书记", "副主席", "院长"]
+    exclude_keywords: ["更多", "首页", "人物库", "返回", "下一", "上一"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 8
+    enabled: true
+
+  - id: "people_rs"
+    name: "人民网 · 人事任免"
+    scope: "national_vice_ministerial"
+    scope_label: "人民网人事"
+    url: "http://renshi.people.com.cn/GB/64096/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任", "免", "当选", "公示", "调任", "出任", "省", "部", "委", "市"]
+    exclude_keywords: ["更多", "首页", "组织人事", "党建", "廉政", "返回"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 8
+    enabled: true
+
+  # --- 湖南处级及以上（省级 + 长沙市 + 浏阳市） ---
+  - id: "hunan_gov_rsrm"
+    name: "湖南省政府 · 人事任免"
+    scope: "hunan_local"
+    scope_label: "湖南省级"
+    url: "http://www.hunan.gov.cn/hnszf/xxgk/rsxx/rsrm/rsxx.html"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任免", "任前公示", "公示", "任", "免", "当选", "辞去", "通知"]
+    exclude_keywords: ["考录", "招聘", "公开遴选", "笔试", "面试", "成绩", "补贴", "无更新"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 10
+    enabled: true
+
+  - id: "hxw_gov"
+    name: "红星网 · 湖南省委组织部"
+    scope: "hunan_local"
+    scope_label: "湖南省委组织部"
+    url: "https://www.hxw.gov.cn/channel/2858.html"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任免", "任前公示", "公示", "干部", "任命", "调任"]
+    exclude_keywords: ["考录", "招聘", "录用", "遴选", "选调", "培训", "竞赛", "国务院任免", "驻外大使"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 8
+    enabled: true
+
+  - id: "rednet_hn_rs"
+    name: "红网政务 · 湖南人事任免"
+    scope: "hunan_local"
+    scope_label: "湖南全省"
+    url: "https://gov.rednet.cn/channel/8474.html"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任", "免", "公示", "当选", "人事", "干部", "任命", "调任"]
+    exclude_keywords: ["招聘", "录用", "考录", "笔试", "面试", "国务院任免"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 10
+    enabled: true
+
+  - id: "ce_local_hunan"
+    name: "中国经济网 · 地方人事（湖南筛选）"
+    scope: "hunan_local"
+    scope_label: "湖南地方"
+    url: "http://district.ce.cn/zt/rwk/rw/renshi/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    region_keywords: ["湖南", "长沙", "浏阳", "株洲", "湘潭", "衡阳", "邵阳", "岳阳", "常德", "张家界", "益阳", "郴州", "永州", "怀化", "娄底", "湘西"]
+    include_keywords: ["任", "免", "当选", "公示", "辞去"]
+    exclude_keywords: ["更多", "首页", "人物库"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 8
+    enabled: true
+
+  - id: "rednet_changsha"
+    name: "红网长沙站 · 长沙市任免观察"
+    scope: "hunan_local"
+    scope_label: "长沙市"
+    url: "https://cs.rednet.cn/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任前公示", "人事任免", "职务任免", "拟任", "决定任命", "免去", "市委管理干部", "市人大常委会任免"]
+    exclude_keywords: ["招聘", "公开招聘", "考录", "录用", "志愿", "演出", "事故"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 8
+    enabled: true
+
+  - id: "icswb_changsha"
+    name: "长沙晚报网 · 长沙/浏阳人事筛选"
+    scope: "hunan_local"
+    scope_label: "长沙/浏阳"
+    url: "https://www.icswb.com/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["任前公示", "人事任免", "职务任免", "拟任", "决定任命", "免去", "市委管理干部"]
+    exclude_keywords: ["招聘", "录用", "文旅", "美食", "天气", "事故"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 6
+    enabled: true
+
+  - id: "liuyang_gov_rs"
+    name: "浏阳市政府门户网站 · 人事信息"
+    scope: "hunan_local"
+    scope_label: "浏阳市"
+    url: "http://www.liuyang.gov.cn/zwgk/zfxxgk/fdzdgknr/rsxx/"
+    # 浏阳政务网对普通 HTTP 请求返回 418 反爬，直接使用 Playwright 渲染抓取
+    fetcher: "playwright"
+    fallback_playwright: true
+    wait_selector: "a"
+    link_selector: "a"
+    include_keywords: ["任免", "拟任", "任前公示", "干部调整", "任职", "免职", "公示"]
+    exclude_keywords: ["暂无更新", "招聘", "录用", "考录", "补贴", "河长", "学区", "公开引进"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 8
+    enabled: true
