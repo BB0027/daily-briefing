@@ -162,14 +162,17 @@ def _rank_css_class(rank_label: str) -> str:
 
 
 def _pick_home_benchmark(item_id: str, group_id: str, currency: str) -> tuple[str, str]:
-    """Choose the fairest benchmark index for computing Relative Strength (RS)."""
-    if group_id == "gold":
-        return ("gold_comex", "国际金") if item_id != "gold_comex" else ("", "")
+    """Choose the fairest benchmark index for computing Relative Strength (RS).
+
+    Core indices & gold always display their own cumulative return instead of comparing against S&P 500.
+    """
+    if group_id in ("indices", "gold"):
+        return "", ""
     if item_id == "sp500":
         return "", ""
-    if currency == "CNY" and item_id != "sse" and group_id != "indices":
+    if currency == "CNY" and item_id != "sse":
         return "sse", "上证"
-    if currency == "HKD" and item_id != "hsi" and group_id != "indices":
+    if currency == "HKD" and item_id != "hsi":
         return "hsi", "恒指"
     return "sp500", "标普"
 

@@ -336,33 +336,34 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 4px 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-soft);
     }
 
     .legend-sep {
       display: inline-block;
       width: 1px;
-      height: 15px;
-      background: var(--border-strong);
-      margin: 0 3px;
+      height: 11px;
+      background: var(--border);
+      margin: 0 2px;
       flex-shrink: 0;
     }
 
     .legend-chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 3px 9.5px;
-      border-radius: 999px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      font-size: 12px;
+      gap: 6px;
+      padding: 4px 1px;
+      border-bottom: 1.5px solid transparent;
+      background: transparent;
+      font-size: 12.5px;
       font-weight: 500;
       color: var(--ink-muted);
       cursor: pointer;
       user-select: none;
       outline: none;
-      transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+      transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
     }
 
     .swatch {
@@ -371,6 +372,12 @@
       height: 7.5px;
       border-radius: 50%;
       flex-shrink: 0;
+    }
+
+    .legend-chip .swatch {
+      width: 10px;
+      height: 2px;
+      border-radius: 1px;
     }
 
     .swatch-dash {
@@ -513,10 +520,9 @@
     .market-board:has([data-series="{{ sid }}"]:hover) .legend-chip[data-series="{{ sid }}"],
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .legend-chip[data-series="{{ sid }}"] {
       opacity: 1;
-      border-color: var(--ink);
       color: var(--ink);
       font-weight: 600;
-      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+      border-bottom-color: var(--ink);
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .readout-item[data-series="{{ sid }}"],
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .readout-item[data-series="{{ sid }}"] {
@@ -795,24 +801,6 @@
           </div>
         </div>
 
-        <div class="legend-bar">
-          {% for lgroup in sec.legend_groups %}
-            {% if not loop.first %}
-              <span class="legend-sep" aria-hidden="true"></span>
-            {% endif %}
-            {% for card in lgroup %}
-            <span class="legend-chip {% if card.is_index %}is-index{% else %}is-stock{% endif %}" tabindex="0" data-series="{{ card.id }}">
-              {% if card.use_dash %}
-                <span class="swatch-dash" style="color: {{ card.color }};"></span>
-              {% else %}
-                <span class="swatch" style="background: {{ card.color }};"></span>
-              {% endif %}
-              <span>{{ card.name }}</span>
-            </span>
-            {% endfor %}
-          {% endfor %}
-        </div>
-
         <div class="hero-stage">
           <div class="curve-head">
             <span class="curve-label">{{ site.long_trend_years }}年</span>
@@ -845,6 +833,24 @@
               {% endfor %}
             </div>
           </div>
+        </div>
+
+        <div class="legend-bar">
+          {% for lgroup in sec.legend_groups %}
+            {% if not loop.first %}
+              <span class="legend-sep" aria-hidden="true"></span>
+            {% endif %}
+            {% for card in lgroup %}
+            <span class="legend-chip {% if card.is_index %}is-index{% else %}is-stock{% endif %}" tabindex="0" data-series="{{ card.id }}">
+              {% if card.use_dash %}
+                <span class="swatch-dash" style="color: {{ card.color }};"></span>
+              {% else %}
+                <span class="swatch" style="background: {{ card.color }};"></span>
+              {% endif %}
+              <span>{{ card.name }}</span>
+            </span>
+            {% endfor %}
+          {% endfor %}
         </div>
       </div>
     </section>

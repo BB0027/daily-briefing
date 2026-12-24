@@ -27,6 +27,18 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
         store.upsert_metric_value(metric_id="sp500", date="2026-12-24", value=7070.0)
 
         store.upsert_metric_meta(
+            metric_id="nasdaq",
+            name="纳斯达克",
+            group_id="indices",
+            group_name="核心指数 · 黄金",
+            symbol="^IXIC",
+            market_tag="美股",
+            currency="USD",
+        )
+        store.upsert_metric_value(metric_id="nasdaq", date="2026-12-23", value=20000.0)
+        store.upsert_metric_value(metric_id="nasdaq", date="2026-12-24", value=21000.0)
+
+        store.upsert_metric_meta(
             metric_id="nvda",
             name="英伟达",
             group_id="us_market",
@@ -122,6 +134,12 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "市值 3.42 万亿美元" in index_html
     assert "核心指数" in index_html
     assert "核心个股" in index_html
+    # Core indices show cumulative return rather than relative strength vs S&P 500
+    indices_section = index_html.split('id="group-indices"')[1].split('id="group-stocks"')[0]
+    assert "跑赢标普" not in indices_section
+    assert "跑输标普" not in indices_section
+    assert "累计 +5.00%" in indices_section
+    assert indices_section.index("hero-stage") < indices_section.index("legend-bar")
     assert "宏观 · 货币利率" in index_html
     assert "宏观 · 信用与财政" in index_html
     assert "宏观 · 实体与物价" in index_html
