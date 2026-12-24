@@ -49,6 +49,7 @@ class MarketItemConfig:
     tencent_symbol: str | None = None
     akshare_index: str | None = None
     color: str = ""
+    is_index: bool = False
     note: str = ""
 
 
@@ -182,6 +183,7 @@ def load_config(
                 tencent_symbol=item.get("tencent_symbol"),
                 akshare_index=item.get("akshare_index"),
                 color=item.get("color", ""),
+                is_index=bool(item.get("is_index", False)),
                 note=item.get("note", ""),
             )
             for item in g.get("items", [])

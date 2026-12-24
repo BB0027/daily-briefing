@@ -45,18 +45,21 @@ markets:
         market_tag: "美股"
         currency: "USD"
         color: "#111827"
+        is_index: true
       - id: "nasdaq"
         name: "纳斯达克"
         symbol: "^IXIC"
         market_tag: "美股"
         currency: "USD"
         color: "#2563eb"
+        is_index: true
       - id: "dow"
         name: "道琼斯"
         symbol: "^DJI"
         market_tag: "美股"
         currency: "USD"
         color: "#64748b"
+        is_index: true
       - id: "nvda"
         name: "英伟达"
         symbol: "NVDA"
@@ -123,6 +126,7 @@ markets:
         market_tag: "A股"
         currency: "CNY"
         color: "#111827"
+        is_index: true
       - id: "csi300"
         name: "沪深 300"
         symbol: "000300.SS"
@@ -130,13 +134,15 @@ markets:
         market_tag: "A股"
         currency: "CNY"
         color: "#2563eb"
+        is_index: true
       - id: "chinext"
         name: "创业板指"
         symbol: "399006.SZ"
         tencent_symbol: "sz399006"
         market_tag: "A股"
         currency: "CNY"
-        color: "#d97706"
+        color: "#64748b"
+        is_index: true
       - id: "cxmt"
         name: "长鑫科技"
         symbol: "688825.SS"
@@ -156,6 +162,7 @@ markets:
         market_tag: "港股"
         currency: "HKD"
         color: "#111827"
+        is_index: true
       - id: "hstech"
         name: "恒生科技"
         symbol: "HSTECH.HK"
@@ -164,6 +171,7 @@ markets:
         market_tag: "港股"
         currency: "HKD"
         color: "#2563eb"
+        is_index: true
       - id: "skhynix"
         name: "SK 海力士"
         symbol: "000660.KS"

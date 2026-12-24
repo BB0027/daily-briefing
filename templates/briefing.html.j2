@@ -265,6 +265,16 @@
       flex-shrink: 0;
     }
 
+    .swatch-dash-lg {
+      display: inline-block;
+      width: 14px;
+      height: 0;
+      border-top: 2px dashed currentColor;
+      align-self: baseline;
+      transform: translateY(-4px);
+      flex-shrink: 0;
+    }
+
     .readout-name {
       font-size: 14.5px;
       font-weight: 600;
@@ -302,7 +312,17 @@
     .legend-bar {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
+    }
+
+    .legend-sep {
+      display: inline-block;
+      width: 1px;
+      height: 15px;
+      background: var(--border-strong);
+      margin: 0 3px;
+      flex-shrink: 0;
     }
 
     .legend-chip {
@@ -324,24 +344,25 @@
 
     .swatch {
       display: inline-block;
-      width: 8px;
-      height: 8px;
+      width: 7.5px;
+      height: 7.5px;
       border-radius: 50%;
       flex-shrink: 0;
     }
 
-    .overlay-pair {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 22px;
-      padding-top: 2px;
+    .swatch-dash {
+      display: inline-block;
+      width: 12px;
+      height: 0;
+      border-top: 1.8px dashed currentColor;
+      flex-shrink: 0;
     }
 
-    .curve-pane {
+    /* Full-width 5-Year Hero Canvas + Hover-Activated Floating 30-Day Loupe */
+    .hero-stage {
       display: flex;
       flex-direction: column;
       gap: 6px;
-      min-width: 0;
     }
 
     .curve-head {
@@ -364,27 +385,88 @@
       opacity: 0.75;
     }
 
-    .series-group {
-      opacity: 0.76;
+    .hero-canvas {
+      position: relative;
+      width: 100%;
+    }
+
+    .loupe-stage {
+      position: absolute;
+      top: 10px;
+      left: 58px;
+      width: 244px;
+      display: grid;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .loupe-card {
+      grid-area: 1 / 1;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px 8px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(4px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+
+    .loupe-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .loupe-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .loupe-pct {
+      font-size: 11.5px;
+      font-weight: 650;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Ultra-fine airy resting hairlines; dashed for indices, solid for stocks */
+    .series-group.is-index {
+      opacity: 0.72;
       cursor: pointer;
-      transition: opacity 0.15s ease;
+      transition: opacity 0.16s ease;
+    }
+    .series-group.is-stock {
+      opacity: 0.56;
+      cursor: pointer;
+      transition: opacity 0.16s ease;
     }
     .series-line {
-      transition: stroke-width 0.15s ease;
+      transition: stroke-width 0.16s ease;
     }
     .series-dot {
       opacity: 0;
-      transition: opacity 0.15s ease;
+      transition: opacity 0.16s ease;
     }
 
-    /* Pure-CSS :has() dimming & highlight + dynamic readout switching */
+    /* Pure-CSS :has() dimming & highlight + dynamic readout & 30d loupe reveal */
     .market-board:has([data-series]:hover) .series-group,
     .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .series-group {
-      opacity: 0.12;
+      opacity: 0.08;
     }
     .market-board:has([data-series]:hover) .legend-chip,
     .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .legend-chip {
-      opacity: 0.42;
+      opacity: 0.40;
     }
     .market-board:has([data-series]:hover) .readout-item.is-default,
     .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .readout-item.is-default {
@@ -399,7 +481,7 @@
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"] .series-line,
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] .series-line {
-      stroke-width: 2.9;
+      stroke-width: 2.3;
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"] .series-dot,
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] .series-dot {
@@ -417,6 +499,12 @@
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .readout-item[data-series="{{ sid }}"] {
       opacity: 1;
       visibility: visible;
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .loupe-card[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .loupe-card[data-series="{{ sid }}"] {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
     }
     {% endfor %}
 
@@ -598,15 +686,27 @@
     .mono { font-family: var(--font-mono); font-size: 12px; }
 
     @media (max-width: 780px) {
-      .overlay-pair { grid-template-columns: 1fr; gap: 16px; }
       .board-head { align-items: flex-start; }
       .readout-stage { justify-items: start; }
+      .loupe-stage { width: 210px; left: 48px; }
     }
 
-    @media (max-width: 560px) {
+    @media (max-width: 600px) {
       .container { padding: 20px 14px 48px; }
       .market-board { padding: 16px 14px; }
       .readout-price { font-size: 20px; }
+      .loupe-stage {
+        position: static;
+        width: 100%;
+        margin-top: 8px;
+      }
+      .loupe-card { display: none; transform: none; }
+      {% for sid in all_series_ids %}
+      .market-board:has([data-series="{{ sid }}"]:hover) .loupe-card[data-series="{{ sid }}"],
+      .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .loupe-card[data-series="{{ sid }}"] {
+        display: block;
+      }
+      {% endfor %}
     }
   </style>
 </head>
@@ -637,7 +737,11 @@
           <div class="readout-stage" aria-live="polite">
             {% for card in sec.cards %}
             <div class="readout-item {% if card.is_default %}is-default{% endif %}" data-series="{{ card.id }}">
-              <span class="swatch-lg" style="background: {{ card.color }};"></span>
+              {% if card.is_index %}
+                <span class="swatch-dash-lg" style="color: {{ card.color }};"></span>
+              {% else %}
+                <span class="swatch-lg" style="background: {{ card.color }};"></span>
+              {% endif %}
               <span class="readout-name">{{ card.name }}</span>
               <span class="readout-price">{{ card.value_fmt }}</span>
               {% if card.currency %}
@@ -650,36 +754,53 @@
         </div>
 
         <div class="legend-bar">
-          {% for card in sec.cards %}
-          <span class="legend-chip" tabindex="0" data-series="{{ card.id }}">
+          {% for card in sec.index_cards %}
+          <span class="legend-chip is-index" tabindex="0" data-series="{{ card.id }}">
+            <span class="swatch-dash" style="color: {{ card.color }};"></span>
+            <span>{{ card.name }}</span>
+          </span>
+          {% endfor %}
+          {% if sec.has_both_kinds %}
+            <span class="legend-sep" aria-hidden="true"></span>
+          {% endif %}
+          {% for card in sec.stock_cards %}
+          <span class="legend-chip is-stock" tabindex="0" data-series="{{ card.id }}">
             <span class="swatch" style="background: {{ card.color }};"></span>
             <span>{{ card.name }}</span>
           </span>
           {% endfor %}
         </div>
 
-        <div class="overlay-pair">
-          <div class="curve-pane">
-            <div class="curve-head">
-              <span class="curve-label">{{ site.trend_days }}日</span>
-              {% if sec.overlay_30d_log %}
-                <span class="curve-scale-tag">对数</span>
-              {% endif %}
-            </div>
-            {{ sec.overlay_30d_svg | safe }}
+        <div class="hero-stage">
+          <div class="curve-head">
+            <span class="curve-label">{{ site.long_trend_years }}年</span>
+            {% if sec.overlay_5y_log %}
+              <span class="curve-scale-tag">对数</span>
+            {% endif %}
           </div>
-
-          {% if sec.overlay_5y_svg %}
-          <div class="curve-pane">
-            <div class="curve-head">
-              <span class="curve-label">{{ site.long_trend_years }}年</span>
-              {% if sec.overlay_5y_log %}
-                <span class="curve-scale-tag">对数</span>
-              {% endif %}
-            </div>
+          <div class="hero-canvas">
             {{ sec.overlay_5y_svg | safe }}
+            <div class="loupe-stage" aria-hidden="true">
+              {% for card in sec.cards %}
+              {% if card.has_data and card.curve_30d_svg %}
+              <div class="loupe-card" data-series="{{ card.id }}">
+                <div class="loupe-head">
+                  <span class="loupe-title">
+                    {% if card.is_index %}
+                      <span class="swatch-dash" style="color: {{ card.color }};"></span>
+                    {% else %}
+                      <span class="swatch" style="background: {{ card.color }};"></span>
+                    {% endif %}
+                    <span>近{{ site.trend_days }}日</span>
+                  </span>
+                  <span class="loupe-pct {{ card.delta_30d_class }}">{{ card.pct_30d_fmt }}</span>
+                </div>
+                {{ card.curve_30d_svg | safe }}
+              </div>
+              {% endif %}
+              {% endfor %}
+            </div>
           </div>
-          {% endif %}
         </div>
       </div>
     </section>

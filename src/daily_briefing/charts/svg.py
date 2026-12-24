@@ -29,6 +29,7 @@ class OverlaySeries:
     name: str
     color: str
     points: list[MetricSeriesPoint]
+    is_index: bool = False
 
 
 COLOR_UP_RED = "#b42318"
@@ -597,30 +598,76 @@ def render_overlay_chart_svg(
     axis_start_dt = datetime.strptime(window_start, "%Y-%m-%d")
     axis_end_dt = datetime.strptime(window_end, "%Y-%m-%d")
     total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
-    mid_dt = axis_start_dt + (axis_end_dt - axis_start_dt) / 2
-
-    start_lbl = window_start[:4] if multi_year else window_start[5:]
-    mid_lbl = mid_dt.strftime("%Y") if multi_year else mid_dt.strftime("%m-%d")
-    end_lbl = window_end[:4] if multi_year else window_end[5:]
     baseline_y = pad_top + plot_h
+
+    # Subtle trailing 30-day highlight band on multi-year hero canvas to visually anchor the 30d loupe
+    tail_band = ""
+    if multi_year and total_span_days > 90:
+        band_x_ratio = max(0.0, (total_span_days - 30.0) / total_span_days)
+        band_x = pad_left + plot_w * band_x_ratio
+        band_w = max(4.0, (width - pad_right) - band_x)
+        tail_band = (
+            f'<rect x="{band_x:.1f}" y="{pad_top:.1f}" width="{band_w:.1f}" height="{plot_h:.1f}" '
+            f'fill="{palette.axis_line}" fill-opacity="0.22" />'
+        )
 
     x_axis_parts = [
         f'<line x1="{pad_left:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_right:.1f}" y2="{baseline_y:.1f}" '
         f'stroke="{palette.axis_line}" stroke-width="1" />',
-        f'<text x="{pad_left:.1f}" y="{height - 5:.1f}" text-anchor="start" '
-        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
-        f"{escape(start_lbl)}</text>",
-        f'<text x="{pad_left + plot_w * 0.5:.1f}" y="{height - 5:.1f}" text-anchor="middle" '
-        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
-        f"{escape(mid_lbl)}</text>",
-        f'<text x="{width - pad_right:.1f}" y="{height - 5:.1f}" text-anchor="end" '
-        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
-        f"{escape(end_lbl)}</text>",
     ]
 
+    if multi_year and width >= 680:
+        # Crisp yearly ticks (start year .. end year) positioned at exact calendar dates with collision guard
+        start_yr = axis_start_dt.year
+        end_yr = axis_end_dt.year
+        placed_x: list[float] = []
+
+        def _add_x_tick(tx: float, lbl: str, anchor: str = "middle") -> None:
+            if any(abs(tx - px) < 42.0 for px in placed_x):
+                return
+            placed_x.append(tx)
+            x_axis_parts.append(
+                f'<text x="{tx:.1f}" y="{height - 5:.1f}" text-anchor="{anchor}" '
+                f'font-size="10" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+                f"{escape(lbl)}</text>"
+            )
+
+        _add_x_tick(pad_left, str(start_yr), "start")
+        _add_x_tick(width - pad_right, window_end[5:], "end")
+        for yr in range(start_yr + 1, end_yr + 1):
+            yr_dt = datetime(yr, 1, 1)
+            xr = (yr_dt - axis_start_dt).days / total_span_days
+            if 0.04 < xr < 0.96:
+                tx = pad_left + plot_w * xr
+                if all(abs(tx - px) >= 48.0 for px in placed_x):
+                    x_axis_parts.append(
+                        f'<line x1="{tx:.1f}" y1="{pad_top:.1f}" x2="{tx:.1f}" y2="{baseline_y:.1f}" '
+                        f'stroke="{palette.grid}" stroke-width="0.8" />'
+                    )
+                    _add_x_tick(tx, str(yr), "middle")
+    else:
+        mid_dt = axis_start_dt + (axis_end_dt - axis_start_dt) / 2
+        start_lbl = window_start[:4] if multi_year else window_start[5:]
+        mid_lbl = mid_dt.strftime("%Y") if multi_year else mid_dt.strftime("%m-%d")
+        end_lbl = window_end[:4] if multi_year else window_end[5:]
+        x_axis_parts.extend(
+            [
+                f'<text x="{pad_left:.1f}" y="{height - 5:.1f}" text-anchor="start" '
+                f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+                f"{escape(start_lbl)}</text>",
+                f'<text x="{pad_left + plot_w * 0.5:.1f}" y="{height - 5:.1f}" text-anchor="middle" '
+                f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+                f"{escape(mid_lbl)}</text>",
+                f'<text x="{width - pad_right:.1f}" y="{height - 5:.1f}" text-anchor="end" '
+                f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+                f"{escape(end_lbl)}</text>",
+            ]
+        )
+
+    max_pts = 220 if width >= 700 else 120
     series_groups: list[str] = []
     for s, base, full_pts in valid_series:
-        plot_pts = _downsample_series(full_pts, max_points=120)
+        plot_pts = _downsample_series(full_pts, max_points=max_pts)
         coords: list[tuple[float, float]] = []
         for p in plot_pts:
             p_dt = datetime.strptime(p.date, "%Y-%m-%d")
@@ -631,26 +678,30 @@ def render_overlay_chart_svg(
 
         end_pct = (full_pts[-1].value / base - 1.0) * 100.0
         sign = "+" if end_pct > 0 else ""
+        kind_lbl = "指数" if s.is_index else "个股"
         tip = escape(
-            f"{s.name} ({full_pts[0].date} ~ {full_pts[-1].date}) 区间 {sign}{end_pct:.1f}%"
+            f"{s.name}（{kind_lbl}，{full_pts[0].date} ~ {full_pts[-1].date}）区间 {sign}{end_pct:.1f}%"
         )
         sid = escape(s.series_id)
         col = escape(s.color)
         last_x, last_y = coords[-1]
+        group_cls = "series-group is-index" if s.is_index else "series-group is-stock"
+        dash_attr = ' stroke-dasharray="5 3.5"' if s.is_index else ""
+        base_sw = "1.2" if s.is_index else "1.05"
 
         if len(coords) >= 2:
             line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
             poly_markup = (
                 f'<polyline class="series-hit" points="{line_pts}" fill="none" '
-                f'stroke="transparent" stroke-width="9" pointer-events="stroke" />'
+                f'stroke="transparent" stroke-width="10" pointer-events="stroke" />'
                 f'<polyline class="series-line" points="{line_pts}" fill="none" stroke="{col}" '
-                f'stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />'
+                f'stroke-width="{base_sw}"{dash_attr} stroke-linecap="round" stroke-linejoin="round" />'
             )
         else:
             poly_markup = ""
 
         series_groups.append(
-            f'<g class="series-group" data-series="{sid}">'
+            f'<g class="{group_cls}" data-series="{sid}">'
             f"<title>{tip}</title>"
             f"{poly_markup}"
             f'<circle class="series-dot" cx="{last_x:.1f}" cy="{last_y:.1f}" r="3.4" '
@@ -663,10 +714,12 @@ def render_overlay_chart_svg(
         f'<svg class="overlay-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
         f'width="100%" role="img" aria-label="{svg_label}" '
         f'style="display:block;width:100%;height:auto;">'
+        + tail_band
         + "".join(grid_parts)
         + "".join(x_axis_parts)
         + "".join(series_groups)
         + "</svg>"
     )
     return svg, use_log
+
 

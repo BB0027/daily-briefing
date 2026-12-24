@@ -83,7 +83,6 @@ def build_view_context(
 
     for group in config.market_groups:
         cards: list[dict[str, Any]] = []
-        overlay_30d_inputs: list[OverlaySeries] = []
         overlay_5y_inputs: list[OverlaySeries] = []
         default_assigned = False
 
@@ -111,11 +110,30 @@ def build_view_context(
 
                 pts_30d = series_30d if series_30d else [latest]
                 pts_5y = series_5y if series_5y else [latest]
-                overlay_30d_inputs.append(
-                    OverlaySeries(series_id=item.id, name=item.name, color=series_color, points=pts_30d)
-                )
                 overlay_5y_inputs.append(
-                    OverlaySeries(series_id=item.id, name=item.name, color=series_color, points=pts_5y)
+                    OverlaySeries(
+                        series_id=item.id,
+                        name=item.name,
+                        color=series_color,
+                        points=pts_5y,
+                        is_index=item.is_index,
+                    )
+                )
+
+                pct_30d: float | None = None
+                if len(pts_30d) >= 2 and pts_30d[0].value > 0:
+                    pct_30d = ((pts_30d[-1].value - pts_30d[0].value) / pts_30d[0].value) * 100.0
+
+                curve_30d_svg = render_compact_curve_svg(
+                    pts_30d,
+                    color=series_color,
+                    width=230,
+                    height=74,
+                    label=f"{item.name} 近{trend_days}日",
+                    multi_year=False,
+                    window_start=win_30d_start,
+                    window_end=briefing_date,
+                    theme_name=theme_name,
                 )
 
                 cards.append(
@@ -127,12 +145,16 @@ def build_view_context(
                         "currency": item.currency,
                         "unit": item.unit,
                         "color": series_color,
+                        "is_index": item.is_index,
                         "is_default": is_default,
                         "has_data": True,
                         "value_fmt": format_number(latest.value),
                         "change_abs_fmt": _format_signed(latest.change_abs),
                         "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
+                        "pct_30d_fmt": _format_signed(pct_30d, is_pct=True),
+                        "delta_30d_class": _delta_css_class(pct_30d, up_color=up_color),
+                        "curve_30d_svg": curve_30d_svg,
                         "trade_date": latest.trade_date or latest.date,
                         "is_stale": (latest.date < briefing_date),
                         "has_5y": bool(series_5y),
@@ -151,12 +173,16 @@ def build_view_context(
                         "currency": item.currency,
                         "unit": item.unit,
                         "color": series_color,
+                        "is_index": item.is_index,
                         "is_default": False,
                         "has_data": False,
                         "value_fmt": "暂无数据",
                         "change_abs_fmt": "—",
                         "change_pct_fmt": "—",
                         "delta_class": "delta-flat",
+                        "pct_30d_fmt": "—",
+                        "delta_30d_class": "delta-flat",
+                        "curve_30d_svg": "",
                         "trade_date": "—",
                         "is_stale": True,
                         "has_5y": False,
@@ -167,24 +193,18 @@ def build_view_context(
         if cards and not default_assigned:
             cards[0]["is_default"] = True
 
-        overlay_30d_svg, overlay_30d_log = render_overlay_chart_svg(
-            overlay_30d_inputs,
-            window_start=win_30d_start,
-            window_end=briefing_date,
-            multi_year=False,
-            width=480,
-            height=215,
-            theme_name=theme_name,
-        )
         overlay_5y_svg, overlay_5y_log = render_overlay_chart_svg(
             overlay_5y_inputs,
             window_start=win_5y_start,
             window_end=briefing_date,
             multi_year=True,
-            width=480,
-            height=215,
+            width=960,
+            height=280,
             theme_name=theme_name,
         )
+
+        index_cards = [c for c in cards if c["is_index"]]
+        stock_cards = [c for c in cards if not c["is_index"]]
 
         market_sections.append(
             {
@@ -193,8 +213,9 @@ def build_view_context(
                 "description": group.description,
                 "note": group.note,
                 "cards": cards,
-                "overlay_30d_svg": overlay_30d_svg,
-                "overlay_30d_log": overlay_30d_log,
+                "index_cards": index_cards,
+                "stock_cards": stock_cards,
+                "has_both_kinds": bool(index_cards and stock_cards),
                 "overlay_5y_svg": overlay_5y_svg,
                 "overlay_5y_log": overlay_5y_log,
             }
@@ -214,6 +235,11 @@ def build_view_context(
                 if cm.id not in all_series_ids:
                     all_series_ids.append(cm.id)
                 custom_overlay.append(OverlaySeries(series_id=cm.id, name=cm.name, color=col, points=series))
+                pct_30d = (
+                    ((series[-1].value - series[0].value) / series[0].value) * 100.0
+                    if len(series) >= 2 and series[0].value > 0
+                    else None
+                )
                 custom_cards.append(
                     {
                         "id": cm.id,
@@ -223,24 +249,37 @@ def build_view_context(
                         "currency": cm.currency,
                         "unit": cm.unit,
                         "color": col,
+                        "is_index": False,
                         "is_default": len(custom_cards) == 0,
                         "has_data": True,
                         "value_fmt": format_number(latest.value),
                         "change_abs_fmt": _format_signed(latest.change_abs),
                         "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
+                        "pct_30d_fmt": _format_signed(pct_30d, is_pct=True),
+                        "delta_30d_class": _delta_css_class(pct_30d, up_color=up_color),
+                        "curve_30d_svg": render_compact_curve_svg(
+                            series,
+                            color=col,
+                            width=230,
+                            height=74,
+                            label=cm.name,
+                            window_start=win_30d_start,
+                            window_end=briefing_date,
+                            theme_name=theme_name,
+                        ),
                         "trade_date": latest.date,
                         "is_stale": (latest.date < briefing_date),
                     }
                 )
         if custom_cards:
-            c30_svg, c30_log = render_overlay_chart_svg(
+            c_svg, c_log = render_overlay_chart_svg(
                 custom_overlay,
                 window_start=win_30d_start,
                 window_end=briefing_date,
                 multi_year=False,
-                width=480,
-                height=215,
+                width=960,
+                height=260,
                 theme_name=theme_name,
             )
             market_sections.append(
@@ -250,10 +289,11 @@ def build_view_context(
                     "description": "",
                     "note": "",
                     "cards": custom_cards,
-                    "overlay_30d_svg": c30_svg,
-                    "overlay_30d_log": c30_log,
-                    "overlay_5y_svg": "",
-                    "overlay_5y_log": False,
+                    "index_cards": [],
+                    "stock_cards": custom_cards,
+                    "has_both_kinds": False,
+                    "overlay_5y_svg": c_svg,
+                    "overlay_5y_log": c_log,
                 }
             )
 
