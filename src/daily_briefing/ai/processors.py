@@ -23,6 +23,28 @@ RANK_ORDER = {
     "待确认": 0,
 }
 
+NATIONAL_TOP_KEYWORDS = (
+    "国家主席",
+    "国家副主席",
+    "国务院总理",
+    "国务院副总理",
+    "国务委员",
+    "中共中央总书记",
+    "政治局常委",
+    "政治局委员",
+    "中央书记处书记",
+    "全国人大常委会委员长",
+    "全国人大常委会副委员长",
+    "全国政协主席",
+    "全国政协副主席",
+    "中央军委主席",
+    "中央军委副主席",
+    "最高人民法院院长",
+    "最高人民检察院检察长",
+    "国家监察委员会主任",
+    "全国人大常委会决定任免",
+)
+
 VICE_MINISTERIAL_KEYWORDS = (
     "省委书记",
     "省委副书记",
@@ -152,6 +174,14 @@ def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> 
     if any(kw in article.title for kw in GRASSROOTS_ONLY_KEYWORDS):
         return "科级及以下", False
 
+    # Highest national leadership (副国级 / 正国级)
+    if any(kw in text for kw in NATIONAL_TOP_KEYWORDS):
+        if any(k in text for k in ("国家主席", "国务院总理", "中共中央总书记", "政治局常委", "全国人大常委会委员长", "全国政协主席", "中央军委主席")):
+            rank = "正国级"
+        else:
+            rank = "副国级"
+        return rank, _rank_score(rank) >= min_score
+
     # Source-specific strong signals
     if source.id == "ce_sbj":
         return "省部级/副部级+", True
@@ -248,16 +278,17 @@ PERSONNEL_SYSTEM_PROMPT = """你是一位严谨的政务人事信息结构化抽
   "events": [
     {
       "person_name": "姓名（若单篇公告涉及超过3人且为批量任免，可写'多人任免（如张三、李四等）'）",
-      "organization": "涉及地区或单位（如'四川省'、'湖南省民政厅'、'长沙市'、'浏阳市'）",
+      "organization": "涉及地区或单位（如'中央/国务院'、'四川省'、'湖南省民政厅'、'长沙市'、'浏阳市'）",
       "title_change": "具体任免变动（35字以内，客观准确）",
-      "rank_level": "正部级|副部级|正厅级|副厅级|正处级|副处级|科级及以下|待确认",
+      "rank_level": "正国级|副国级|正部级|副部级|正厅级|副厅级|正处级|副处级|科级及以下|待确认",
       "meets_threshold": true,
-      "sub_region": "中央/部委|外省|湖南省级|长沙市|浏阳市|湖南其他市州",
+      "sub_region": "中央/国家领导|中央/部委|外省|湖南省级|长沙市|浏阳市|湖南其他市州",
       "published_date": "YYYY-MM-DD 或 null",
       "summary": "一句客观摘要（50字以内）"
     }
   ]
 }
+注意：当监控门槛为「副部级及以上」时，必须涵盖副部级、正部级、副国级直至正国级（最高级别）的全部高层任免。
 如果文章属于公务员招聘、考试录用、培训动态、无更新说明等非干部职务任免内容，返回 {"events": []}。"""
 
 

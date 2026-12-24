@@ -9,8 +9,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from ..charts.svg import (
     format_number,
     pick_trend_color,
+    render_compact_curve_svg,
     render_sparkline_svg,
-    render_trend_chart_svg,
 )
 from ..config import AppConfig
 from ..storage import BriefingStorage
@@ -21,6 +21,8 @@ WEEKDAYS_ZH = ["星期一", "星期二", "星期三", "星期四", "星期五", 
 def _format_signed(val: float | None, *, is_pct: bool = False) -> str:
     if val is None:
         return "—"
+    if abs(val) < 0.005:
+        return "0.00%" if is_pct else "0.00"
     sign = "+" if val > 0 else ""
     if is_pct:
         return f"{sign}{val:.2f}%"
@@ -28,7 +30,7 @@ def _format_signed(val: float | None, *, is_pct: bool = False) -> str:
 
 
 def _delta_css_class(change_pct: float | None, *, up_color: str = "red") -> str:
-    if change_pct is None or abs(change_pct) < 1e-6:
+    if change_pct is None or abs(change_pct) < 0.005:
         return "delta-flat"
     is_up = change_pct > 0
     if up_color == "green":
@@ -49,19 +51,22 @@ def build_view_context(
     dt = datetime.strptime(briefing_date, "%Y-%m-%d")
     weekday_zh = WEEKDAYS_ZH[dt.weekday()]
 
+    from datetime import timedelta
+
     up_color = config.site.up_color
     theme_name = config.site.theme
     trend_days = config.site.trend_days
     long_years = config.site.long_trend_years
     long_calendar_days = long_years * 365 + 1
 
+    win_30d_start = (dt - timedelta(days=trend_days)).strftime("%Y-%m-%d")
+    win_5y_start = (dt - timedelta(days=long_calendar_days)).strftime("%Y-%m-%d")
+
     market_sections: list[dict[str, Any]] = []
-    trend_groups: list[dict[str, Any]] = []
     total_metrics_ok = 0
 
     for group in config.market_groups:
         cards: list[dict[str, Any]] = []
-        group_trends: list[dict[str, Any]] = []
         for item in group.items:
             series_30d, _ = storage.get_metric_series_by_window(
                 item.id,
@@ -69,11 +74,11 @@ def build_view_context(
                 calendar_days=trend_days,
                 require_full_span=False,
             )
-            series_5y, has_5y = storage.get_metric_series_by_window(
+            series_5y, has_full_5y = storage.get_metric_series_by_window(
                 item.id,
                 end_date=briefing_date,
                 calendar_days=long_calendar_days,
-                require_full_span=True,
+                require_full_span=False,
             )
             latest = series_30d[-1] if series_30d else storage.get_latest_metric_on_or_before(item.id, briefing_date)
             if latest is not None:
@@ -83,90 +88,57 @@ def build_view_context(
                     pct_30d = ((series_30d[-1].value - series_30d[0].value) / series_30d[0].value) * 100.0
 
                 pct_5y: float | None = None
-                if has_5y and len(series_5y) >= 2 and series_5y[0].value != 0:
+                if len(series_5y) >= 2 and series_5y[0].value != 0:
                     pct_5y = ((series_5y[-1].value - series_5y[0].value) / series_5y[0].value) * 100.0
-                else:
-                    has_5y = False
-                    series_5y = []
 
-                sparkline = render_sparkline_svg(
+                curve_30d_svg = render_compact_curve_svg(
                     series_30d if series_30d else [latest],
                     color=pick_trend_color(
                         pct_30d if pct_30d is not None else latest.change_pct,
                         up_color=up_color,
                         theme_name=theme_name,
                     ),
-                    label=f"{item.name} ({item.symbol})",
+                    label=f"{item.name} 近{trend_days}日",
+                    multi_year=False,
+                    window_start=win_30d_start,
+                    window_end=briefing_date,
+                    theme_name=theme_name,
+                )
+                curve_5y_svg = render_compact_curve_svg(
+                    series_5y if series_5y else [latest],
+                    color=pick_trend_color(
+                        pct_5y if pct_5y is not None else latest.change_pct,
+                        up_color=up_color,
+                        theme_name=theme_name,
+                    ),
+                    label=f"{item.name} 近{long_years}年",
+                    multi_year=True,
+                    window_start=win_5y_start,
+                    window_end=briefing_date,
                     theme_name=theme_name,
                 )
 
-                card = {
-                    "id": item.id,
-                    "name": item.name,
-                    "symbol": item.symbol,
-                    "market_tag": item.market_tag,
-                    "currency": item.currency,
-                    "unit": item.unit,
-                    "has_data": True,
-                    "value_fmt": format_number(latest.value),
-                    "change_abs_fmt": _format_signed(latest.change_abs),
-                    "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
-                    "pct_30d_fmt": _format_signed(pct_30d, is_pct=True) if pct_30d is not None else "",
-                    "pct_30d_class": _delta_css_class(pct_30d, up_color=up_color),
-                    "has_5y": has_5y,
-                    "pct_5y_fmt": _format_signed(pct_5y, is_pct=True) if (has_5y and pct_5y is not None) else "",
-                    "pct_5y_class": _delta_css_class(pct_5y, up_color=up_color),
-                    "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
-                    "trade_date": latest.trade_date or latest.date,
-                    "is_stale": (latest.date < briefing_date),
-                    "sparkline_svg": sparkline,
-                }
-                cards.append(card)
-
-                if len(series_30d) >= 2 or has_5y:
-                    svg_30d = (
-                        render_trend_chart_svg(
-                            series_30d,
-                            title=f"{item.name} ({item.symbol}) 近 {trend_days} 日",
-                            color=pick_trend_color(pct_30d, up_color=up_color, theme_name=theme_name),
-                            unit=item.currency or item.unit,
-                            multi_year=False,
-                            theme_name=theme_name,
-                        )
-                        if len(series_30d) >= 2
-                        else ""
-                    )
-                    svg_5y = (
-                        render_trend_chart_svg(
-                            series_5y,
-                            title=f"{item.name} ({item.symbol}) 近 {long_years} 年",
-                            color=pick_trend_color(pct_5y, up_color=up_color, theme_name=theme_name),
-                            unit=item.currency or item.unit,
-                            multi_year=True,
-                            theme_name=theme_name,
-                        )
-                        if (has_5y and len(series_5y) >= 2)
-                        else ""
-                    )
-                    group_trends.append(
-                        {
-                            "id": item.id,
-                            "name": item.name,
-                            "symbol": item.symbol,
-                            "market_tag": item.market_tag,
-                            "value_fmt": format_number(latest.value),
-                            "currency": item.currency,
-                            "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
-                            "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
-                            "pct_30d_fmt": _format_signed(pct_30d, is_pct=True) if pct_30d is not None else "",
-                            "pct_30d_class": _delta_css_class(pct_30d, up_color=up_color),
-                            "svg_30d": svg_30d,
-                            "has_5y": has_5y,
-                            "pct_5y_fmt": _format_signed(pct_5y, is_pct=True) if (has_5y and pct_5y is not None) else "",
-                            "pct_5y_class": _delta_css_class(pct_5y, up_color=up_color),
-                            "svg_5y": svg_5y,
-                        }
-                    )
+                cards.append(
+                    {
+                        "id": item.id,
+                        "name": item.name,
+                        "symbol": item.symbol,
+                        "market_tag": item.market_tag,
+                        "currency": item.currency,
+                        "unit": item.unit,
+                        "has_data": True,
+                        "value_fmt": format_number(latest.value),
+                        "change_abs_fmt": _format_signed(latest.change_abs),
+                        "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
+                        "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
+                        "trade_date": latest.trade_date or latest.date,
+                        "is_stale": (latest.date < briefing_date),
+                        "curve_30d_svg": curve_30d_svg,
+                        "has_5y": bool(series_5y),
+                        "has_full_5y": has_full_5y,
+                        "curve_5y_svg": curve_5y_svg,
+                    }
+                )
             else:
                 cards.append(
                     {
@@ -180,15 +152,12 @@ def build_view_context(
                         "value_fmt": "暂无数据",
                         "change_abs_fmt": "—",
                         "change_pct_fmt": "—",
-                        "pct_30d_fmt": "",
-                        "pct_30d_class": "delta-flat",
-                        "has_5y": False,
-                        "pct_5y_fmt": "",
-                        "pct_5y_class": "delta-flat",
                         "delta_class": "delta-flat",
                         "trade_date": "—",
                         "is_stale": True,
-                        "sparkline_svg": render_sparkline_svg([], label=item.name, theme_name=theme_name),
+                        "curve_30d_svg": "",
+                        "has_5y": False,
+                        "curve_5y_svg": "",
                     }
                 )
 
@@ -201,14 +170,6 @@ def build_view_context(
                 "cards": cards,
             }
         )
-        if group_trends:
-            trend_groups.append(
-                {
-                    "id": group.id,
-                    "name": group.name,
-                    "charts": group_trends,
-                }
-            )
 
     # Custom metrics section (if any configured & enabled)
     enabled_custom = [cm for cm in config.custom_metrics if cm.enabled]
@@ -232,25 +193,22 @@ def build_view_context(
                         "value_fmt": format_number(latest.value),
                         "change_abs_fmt": _format_signed(latest.change_abs),
                         "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
-                        "pct_30d_fmt": "",
-                        "pct_30d_class": "delta-flat",
-                        "has_5y": False,
-                        "pct_5y_fmt": "",
-                        "pct_5y_class": "delta-flat",
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                         "trade_date": latest.date,
                         "is_stale": (latest.date < briefing_date),
-                        "sparkline_svg": render_sparkline_svg(
+                        "curve_30d_svg": render_compact_curve_svg(
                             series, color=color, label=cm.name, theme_name=theme_name
                         ),
+                        "has_5y": False,
+                        "curve_5y_svg": "",
                     }
                 )
         if custom_cards:
             market_sections.append(
                 {
                     "id": "custom_metrics",
-                    "name": "自定义追踪指标",
-                    "description": "网页/Playwright 抓取与 AI 结构化抽取的自定义监控数值",
+                    "name": "自定义指标",
+                    "description": "",
                     "note": "",
                     "cards": custom_cards,
                 }
@@ -320,7 +278,6 @@ def build_view_context(
         "ai_enabled": config.ai.enabled,
         "ai_model": config.ai.model if config.ai.enabled else "规则模式（未配置 AI_API_KEY）",
         "market_sections": market_sections,
-        "trend_groups": trend_groups,
         "personnel_sections": personnel_sections,
         "run_logs": run_logs,
         "summary_stats": {

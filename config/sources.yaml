@@ -151,23 +151,23 @@ custom_metrics: []
 # ---------------------------------------------------------------------------
 personnel_scopes:
   national_vice_ministerial:
-    title: "全国副部级+"
+    title: "全国任免（副部级及以上）"
     description: ""
   hunan_local:
     title: "湖南 / 长沙 / 浏阳"
     description: ""
 
 personnel_sources:
-  # --- 全国副部级及以上 ---
+  # --- 全国副部级及以上（直至正国级最高级别） ---
   - id: "ce_sbj"
     name: "中国经济网 · 省部级任免"
     scope: "national_vice_ministerial"
-    scope_label: "全国省部级"
+    scope_label: "全国副部级及以上"
     url: "http://district.ce.cn/zt/rwk/rw/sbj/"
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任", "免", "当选", "辞去", "兼任", "调任", "出任", "补选", "公示", "省长", "书记", "部长", "常委", "主任", "院长", "检察长", "主席", "市长"]
+    include_keywords: ["任", "免", "当选", "选举", "决定任免", "表决通过", "辞去", "兼任", "调任", "出任", "补选", "公示", "省长", "书记", "部长", "常委", "主任", "院长", "检察长", "主席", "总理", "副总理", "国务委员", "委员长", "市长"]
     exclude_keywords: ["更多", "首页", "人物库", "地方党政", "中直机构", "部委人物", "返回", "专题"]
     min_rank: "副部级"
     fetch_detail: true
@@ -178,12 +178,12 @@ personnel_sources:
   - id: "ce_zyrm"
     name: "中国经济网 · 中央任免"
     scope: "national_vice_ministerial"
-    scope_label: "中央部委"
+    scope_label: "中央高层/部委"
     url: "http://www.ce.cn/ztpd/xwzt/rwk/zyrm/"
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["国务院任免", "任", "免", "出任", "兼任", "当选", "部长", "局长", "主任", "书记", "副主席", "院长"]
+    include_keywords: ["国务院任免", "决定任免", "表决通过", "任", "免", "出任", "兼任", "当选", "选举", "部长", "局长", "主任", "书记", "主席", "副主席", "总理", "副总理", "国务委员", "委员长", "副委员长", "院长", "检察长"]
     exclude_keywords: ["更多", "首页", "人物库", "返回", "下一", "上一"]
     min_rank: "副部级"
     fetch_detail: true
@@ -199,7 +199,7 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任", "免", "当选", "公示", "调任", "出任", "省", "部", "委", "市"]
+    include_keywords: ["任", "免", "当选", "选举", "决定任免", "表决通过", "公示", "调任", "出任", "总理", "国务委员", "委员长", "主席", "省", "部", "委", "市"]
     exclude_keywords: ["更多", "首页", "组织人事", "党建", "廉政", "返回"]
     min_rank: "副部级"
     fetch_detail: true

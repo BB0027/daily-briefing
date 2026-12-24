@@ -220,6 +220,116 @@ def _downsample_series(
     return [points[i] for i in selected_indices]
 
 
+def render_compact_curve_svg(
+    points: list[MetricSeriesPoint],
+    *,
+    color: str = COLOR_FLAT,
+    width: int = 240,
+    height: int = 76,
+    label: str = "",
+    multi_year: bool = False,
+    window_start: str | None = None,
+    window_end: str | None = None,
+    theme_name: str = "swiss",
+) -> str:
+    """Render an ultra-clean curve mapped by real calendar dates across [window_start, window_end].
+
+    When an asset has less history than the window (e.g., < 5 years), the X-axis still spans the
+    full [window_start, window_end] scale and the earlier missing portion remains cleanly blank.
+    """
+    from datetime import datetime
+
+    palette = get_svg_theme(theme_name)
+    if not points:
+        return render_sparkline_svg(
+            [],
+            color=color,
+            width=width,
+            height=height,
+            label=label,
+            theme_name=theme_name,
+        )
+
+    full_values = [p.value for p in points]
+    raw_min = min(full_values)
+    raw_max = max(full_values)
+    full_start = points[0].date
+    full_end = points[-1].date
+
+    axis_start_str = window_start or full_start
+    axis_end_str = window_end or full_end
+    axis_start_dt = datetime.strptime(axis_start_str, "%Y-%m-%d")
+    axis_end_dt = datetime.strptime(axis_end_str, "%Y-%m-%d")
+    total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
+
+    plot_points = _downsample_series(points, max_points=140)
+    pad_x = 4.0
+    pad_top = 6.0
+    pad_bottom = 18.0
+    plot_w = width - 2 * pad_x
+    plot_h = height - pad_top - pad_bottom
+
+    span = raw_max - raw_min
+    pad_v = max(abs(raw_max) * 0.02, 1.0) if span < 1e-9 else span * 0.10
+    vmin = raw_min - pad_v
+    if raw_min >= 0 and vmin < 0:
+        vmin = 0.0
+    vmax = raw_max + pad_v
+
+    coords: list[tuple[float, float]] = []
+    for p in plot_points:
+        p_dt = datetime.strptime(p.date, "%Y-%m-%d")
+        x_ratio = (p_dt - axis_start_dt).days / total_span_days
+        x_ratio = max(0.0, min(1.0, x_ratio))
+        x = pad_x + plot_w * x_ratio
+        y_ratio = (p.value - vmin) / (vmax - vmin)
+        y = pad_top + plot_h * (1.0 - y_ratio)
+        coords.append((x, y))
+
+    baseline_y = pad_top + plot_h
+    last_x, last_y = coords[-1]
+
+    start_lbl = axis_start_str[:4] if multi_year else axis_start_str[5:]
+    end_lbl = axis_end_str[:4] if multi_year else axis_end_str[5:]
+    tip = escape(
+        f"{label} ({full_start} ~ {full_end}) "
+        f"最低 {format_number(raw_min)} / 最高 {format_number(raw_max)} / 最新 {format_number(full_values[-1])}"
+    )
+
+    series_markup = ""
+    if len(coords) >= 2:
+        line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+        area_pts = (
+            f"{coords[0][0]:.1f},{baseline_y:.1f} "
+            + line_pts
+            + f" {coords[-1][0]:.1f},{baseline_y:.1f}"
+        )
+        series_markup = (
+            f'<polygon points="{area_pts}" fill="{color}" fill-opacity="{palette.fill_opacity}" />'
+            f'<polyline points="{line_pts}" fill="none" stroke="{color}" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="100%" height="{height}" role="img" aria-label="{tip}" '
+        f'style="display:block;width:100%;height:auto;">'
+        f"<title>{tip}</title>"
+        f'<line x1="{pad_x:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_x:.1f}" y2="{baseline_y:.1f}" '
+        f'stroke="{palette.grid}" stroke-width="1" />'
+        + series_markup
+        + f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="3.1" fill="{color}" '
+        f'stroke="{palette.dot_halo}" stroke-width="1.5" />'
+        f'<text x="{pad_x:.1f}" y="{height - 3:.1f}" text-anchor="start" '
+        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        f"{escape(start_lbl)}</text>"
+        f'<text x="{width - pad_x:.1f}" y="{height - 3:.1f}" text-anchor="end" '
+        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        f"{escape(end_lbl)}</text>"
+        f"</svg>"
+    )
+
+
 def render_trend_chart_svg(
     points: list[MetricSeriesPoint],
     *,

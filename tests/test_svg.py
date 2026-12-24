@@ -4,6 +4,7 @@ from daily_briefing.charts.svg import (
     COLOR_DOWN_GREEN,
     COLOR_UP_RED,
     pick_trend_color,
+    render_compact_curve_svg,
     render_sparkline_svg,
     render_trend_chart_svg,
 )
@@ -53,4 +54,31 @@ def test_multi_year_downsampling_and_year_ticks() -> None:
     assert "2021-12" in svg
     assert "2026-12" in svg
     assert len(svg) < 12000
+
+
+def test_compact_curve_proportional_five_year_axis() -> None:
+    import re
+
+    pts = [
+        MetricSeriesPoint(date="2026-11-19", value=120.0),
+        MetricSeriesPoint(date="2026-12-05", value=135.0),
+        MetricSeriesPoint(date="2026-12-24", value=142.0),
+    ]
+    svg = render_compact_curve_svg(
+        pts,
+        color=COLOR_UP_RED,
+        width=240,
+        height=76,
+        label="Anthropic 5年",
+        multi_year=True,
+        window_start="2021-12-24",
+        window_end="2026-12-24",
+        theme_name="swiss",
+    )
+    assert ">2021<" in svg
+    assert ">2026<" in svg
+    match = re.search(r'<polyline points="([0-9.]+),', svg)
+    assert match is not None
+    first_x = float(match.group(1))
+    assert first_x > 200.0, f"Expected short-history curve near right end of 5Y axis, got x={first_x}"
 

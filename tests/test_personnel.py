@@ -49,3 +49,17 @@ def test_rule_extractor_identifies_vice_ministerial_and_filters_grassroots() -> 
     recs2 = extract_personnel_by_rules(art2, ly_src)
     assert len(recs2) == 1
     assert recs2[0].meets_threshold is False
+
+    art3 = RawArticle(
+        source_id="ce_zyrm",
+        source_name="中国经济网 · 中央任免",
+        scope="national_vice_ministerial",
+        scope_label="中央高层/部委",
+        title="全国人大常委会决定任命某同志为国务院副总理",
+        url="http://www.ce.cn/example3.html",
+        published_date="2026-12-24",
+    )
+    recs3 = extract_personnel_by_rules(art3, nat_src)
+    assert len(recs3) == 1
+    assert recs3[0].rank_level == "副国级"
+    assert recs3[0].meets_threshold is True

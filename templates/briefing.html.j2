@@ -10,7 +10,7 @@
     html[data-theme="swiss"] {
       --bg: #ffffff;
       --surface: #f7f8fa;
-      --surface-hover: #f0f2f6;
+      --surface-hover: #f1f3f7;
       --ink: #0f172a;
       --ink-muted: #525f72;
       --ink-subtle: #94a0b2;
@@ -52,7 +52,7 @@
       --flat-bg: #efece4;
       --region-bg: #eef2f6;
       --region-ink: #274463;
-      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
       --font-display: "Noto Serif SC", "Songti SC", Georgia, serif;
       --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       --radius: 4px;
@@ -134,15 +134,14 @@
     }
 
     /* =========================================================================
-       Ultra-clean Swiss Header
+       Minimal Header (No Top Menu Bar)
        ========================================================================= */
-    .topbar {
+    .header {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
+      align-items: baseline;
       justify-content: space-between;
       gap: 16px;
-      padding-bottom: 20px;
+      padding-bottom: 18px;
       border-bottom: 1px solid var(--border);
     }
 
@@ -154,41 +153,29 @@
       letter-spacing: -0.025em;
     }
 
-    .nav {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 20px;
-      font-size: 13.5px;
-      font-weight: 500;
-    }
-
-    .nav a { color: var(--ink-muted); }
-    .nav a:hover { color: var(--ink); }
-
-    .topbar-right {
+    .header-meta {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       font-size: 13.5px;
     }
 
     .date-tag {
       font-family: var(--font-mono);
       font-weight: 600;
-      color: var(--ink);
+      color: var(--ink-muted);
       font-variant-numeric: tabular-nums;
     }
 
-    .nav-btn {
-      padding: 4px 11px;
+    .archive-pill {
+      padding: 3px 11px;
       border-radius: 999px;
       background: var(--surface);
       color: var(--ink-muted);
       font-size: 12.5px;
       font-weight: 500;
     }
-    .nav-btn:hover {
+    .archive-pill:hover {
       background: var(--surface-hover);
       color: var(--ink);
     }
@@ -196,7 +183,7 @@
     /* =========================================================================
        Sections
        ========================================================================= */
-    .section { margin-top: 40px; }
+    .section { margin-top: 38px; }
 
     .section-title {
       margin: 0 0 16px;
@@ -218,46 +205,48 @@
     }
 
     /* =========================================================================
-       Swiss KPI Grid (Hero numbers + sparkline + 30d/5y only)
+       2-Column Dual-Curve Market Cards (30日曲线 + 5年曲线，不足五年留空)
        ========================================================================= */
-    .kpi-grid {
+    .market-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
     }
 
-    .kpi-card {
+    .market-card {
       background: var(--surface);
       border-radius: var(--radius);
-      padding: 18px 18px 15px;
+      padding: 18px 20px 16px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 14px;
       transition: background-color 0.15s ease;
     }
-    .kpi-card:hover { background: var(--surface-hover); }
+    .market-card:hover { background: var(--surface-hover); }
 
-    .kpi-top {
+    .card-head {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .card-name {
+      font-size: 15.5px;
+      font-weight: 650;
+      color: var(--ink);
+    }
+
+    .card-quote {
+      display: flex;
+      align-items: baseline;
       gap: 8px;
     }
 
-    .kpi-name {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--ink);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .kpi-value {
-      font-size: 25px;
+    .card-price {
+      font-size: 22px;
       font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.15;
+      letter-spacing: -0.025em;
       font-variant-numeric: tabular-nums;
       color: var(--ink);
     }
@@ -275,99 +264,31 @@
     .delta-green { color: var(--green); background: var(--green-bg); }
     .delta-flat { color: var(--flat); background: var(--flat-bg); }
 
-    .kpi-spark { margin: 2px 0; }
-
-    .kpi-periods {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .kpi-p {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-    }
-
-    .kpi-p-lbl { color: var(--ink-subtle); }
-
-    .kpi-p-val { font-weight: 600; }
-    .kpi-p-val.delta-red { color: var(--red); background: transparent; }
-    .kpi-p-val.delta-green { color: var(--green); background: transparent; }
-    .kpi-p-val.delta-flat { color: var(--flat); background: transparent; }
-
-    /* =========================================================================
-       Paired 30-Day & 5-Year Trend Charts (Clean, Airy)
-       ========================================================================= */
-    .trend-group-label {
-      margin: 24px 0 12px;
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--ink-subtle);
-    }
-    .trend-group-label:first-of-type { margin-top: 0; }
-
-    .trend-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .trend-pair-card {
-      background: var(--surface);
-      border-radius: var(--radius);
-      padding: 18px 20px 16px;
-    }
-
-    .trend-pair-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 12px;
-      margin-bottom: 14px;
-    }
-
-    .chart-title {
-      font-size: 15.5px;
-      font-weight: 650;
-      color: var(--ink);
-    }
-
-    .chart-price {
-      font-size: 15px;
-      font-weight: 650;
-      font-variant-numeric: tabular-nums;
-      color: var(--ink);
-    }
-
-    .trend-pair-grid {
+    .curves-pair {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 24px;
+      gap: 18px;
     }
 
-    .trend-pane-head {
+    .curve-pane {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .curve-label {
+      font-size: 11.5px;
       font-weight: 500;
       color: var(--ink-subtle);
-      margin-bottom: 6px;
-      font-variant-numeric: tabular-nums;
     }
 
-    .trend-blank {
-      min-height: 146px;
+    .curve-blank {
+      height: 76px;
       border-radius: var(--radius-sm);
       border: 1px dashed var(--border);
       background: var(--bg);
-      opacity: 0.65;
+      opacity: 0.55;
     }
 
     /* =========================================================================
@@ -484,7 +405,7 @@
     }
 
     /* =========================================================================
-       Footer + Collapsible Source Health (Zero Clutter)
+       Quiet Footer + Collapsible Source Health
        ========================================================================= */
     footer {
       margin-top: 48px;
@@ -502,9 +423,7 @@
       gap: 10px;
     }
 
-    .health-details {
-      margin-top: 12px;
-    }
+    .health-details { margin-top: 12px; }
 
     .health-summary {
       cursor: pointer;
@@ -546,129 +465,73 @@
     .status-error { color: var(--red); font-weight: 600; }
     .mono { font-family: var(--font-mono); font-size: 12px; }
 
-    @media (max-width: 960px) {
-      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 820px) {
+      .market-grid { grid-template-columns: 1fr; }
     }
 
-    @media (max-width: 720px) {
-      .container { padding: 20px 16px 48px; }
-      .kpi-grid { grid-template-columns: 1fr; }
-      .trend-pair-grid { grid-template-columns: 1fr; }
+    @media (max-width: 560px) {
+      .container { padding: 20px 14px 48px; }
+      .curves-pair { grid-template-columns: 1fr; gap: 12px; }
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <header class="topbar">
+    <header class="header">
       <h1 class="brand">每日简报</h1>
-      <nav class="nav" aria-label="导航">
-        <a href="#group-indices">指数</a>
-        <a href="#group-ai_giants">AI</a>
-        <a href="#group-voyager_partners">Voyager</a>
-        {% if trend_groups %}<a href="#trend-charts">走势</a>{% endif %}
-        <a href="#personnel-national_vice_ministerial">全国任免</a>
-        <a href="#personnel-hunan_local">湖南任免</a>
-      </nav>
-      <div class="topbar-right">
+      <div class="header-meta">
         <span class="date-tag">{{ briefing_date }}</span>
         {% if is_archive_page %}
-          <a class="nav-btn" href="{{ root_prefix }}index.html">最新</a>
+          <a class="archive-pill" href="{{ root_prefix }}index.html">最新</a>
         {% endif %}
         {% if prev_date %}
-          <a class="nav-btn" href="{{ root_prefix }}archive/{{ prev_date }}.html">←</a>
+          <a class="archive-pill" href="{{ root_prefix }}archive/{{ prev_date }}.html">←</a>
         {% endif %}
         {% if next_date %}
-          <a class="nav-btn" href="{{ root_prefix }}archive/{{ next_date }}.html">→</a>
+          <a class="archive-pill" href="{{ root_prefix }}archive/{{ next_date }}.html">→</a>
         {% endif %}
-        <a class="nav-btn" href="{{ root_prefix }}archive/index.html">归档</a>
+        <a class="archive-pill" href="{{ root_prefix }}archive/index.html">归档</a>
       </div>
     </header>
 
     {% for sec in market_sections %}
     <section class="section" id="group-{{ sec.id }}">
       <h2 class="section-title">{{ sec.name }}</h2>
-      <div class="kpi-grid">
+      <div class="market-grid">
         {% for card in sec.cards %}
-        <article class="kpi-card">
-          <div class="kpi-top">
-            <span class="kpi-name">{{ card.name }}</span>
-            <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
+        <article class="market-card">
+          <div class="card-head">
+            <span class="card-name">{{ card.name }}</span>
+            <div class="card-quote">
+              <span class="card-price">{{ card.value_fmt }}</span>
+              <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
+            </div>
           </div>
 
-          <div class="kpi-value">{{ card.value_fmt }}</div>
+          <div class="curves-pair">
+            <div class="curve-pane">
+              <span class="curve-label">{{ site.trend_days }}日</span>
+              {% if card.curve_30d_svg %}
+                {{ card.curve_30d_svg | safe }}
+              {% else %}
+                <div class="curve-blank" aria-label="暂无数据"></div>
+              {% endif %}
+            </div>
 
-          <div class="kpi-spark">
-            {{ card.sparkline_svg | safe }}
-          </div>
-
-          <div class="kpi-periods">
-            <span class="kpi-p">
-              <span class="kpi-p-lbl">{{ site.trend_days }}日</span>
-              <span class="kpi-p-val {{ card.pct_30d_class }}">{{ card.pct_30d_fmt }}</span>
-            </span>
-            <span class="kpi-p">
-              <span class="kpi-p-lbl">{{ site.long_trend_years }}年</span>
-              <span class="kpi-p-val {{ card.pct_5y_class }}">{% if card.has_5y %}{{ card.pct_5y_fmt }}{% endif %}</span>
-            </span>
+            <div class="curve-pane">
+              <span class="curve-label">{{ site.long_trend_years }}年</span>
+              {% if card.has_5y and card.curve_5y_svg %}
+                {{ card.curve_5y_svg | safe }}
+              {% else %}
+                <div class="curve-blank" aria-label="不足五年留空"></div>
+              {% endif %}
+            </div>
           </div>
         </article>
         {% endfor %}
       </div>
     </section>
     {% endfor %}
-
-    {% if trend_groups %}
-    <section class="section" id="trend-charts">
-      <h2 class="section-title">
-        走势对比
-        <span class="section-count">{{ site.trend_days }}日 / {{ site.long_trend_years }}年</span>
-      </h2>
-
-      {% for tg in trend_groups %}
-      <h3 class="trend-group-label">{{ tg.name }}</h3>
-      <div class="trend-stack">
-        {% for ch in tg.charts %}
-        <article class="trend-pair-card">
-          <div class="trend-pair-head">
-            <span class="chart-title">{{ ch.name }}</span>
-            <span class="chart-price">{{ ch.value_fmt }}</span>
-          </div>
-
-          <div class="trend-pair-grid">
-            <div class="trend-pane">
-              <div class="trend-pane-head">
-                <span>{{ site.trend_days }}日</span>
-                {% if ch.pct_30d_fmt %}
-                  <span class="delta-pill {{ ch.pct_30d_class }}" style="padding:1px 6px;font-size:11.5px;">{{ ch.pct_30d_fmt }}</span>
-                {% endif %}
-              </div>
-              {% if ch.svg_30d %}
-                {{ ch.svg_30d | safe }}
-              {% else %}
-                <div class="trend-blank" aria-label="暂无数据"></div>
-              {% endif %}
-            </div>
-
-            <div class="trend-pane">
-              <div class="trend-pane-head">
-                <span>{{ site.long_trend_years }}年</span>
-                {% if ch.has_5y and ch.pct_5y_fmt %}
-                  <span class="delta-pill {{ ch.pct_5y_class }}" style="padding:1px 6px;font-size:11.5px;">{{ ch.pct_5y_fmt }}</span>
-                {% endif %}
-              </div>
-              {% if ch.has_5y and ch.svg_5y %}
-                {{ ch.svg_5y | safe }}
-              {% else %}
-                <div class="trend-blank" aria-label="不足五年留空"></div>
-              {% endif %}
-            </div>
-          </div>
-        </article>
-        {% endfor %}
-      </div>
-      {% endfor %}
-    </section>
-    {% endif %}
 
     {% for psec in personnel_sections %}
     <section class="section" id="personnel-{{ psec.scope }}">
