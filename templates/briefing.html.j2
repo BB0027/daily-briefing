@@ -408,11 +408,75 @@
       color: var(--ink-subtle);
     }
 
+    .curve-head-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
     .curve-scale-tag {
       font-size: 11px;
       font-weight: 500;
       color: var(--ink-subtle);
-      opacity: 0.75;
+      opacity: 0.78;
+    }
+
+    .curve-scale-sep {
+      font-size: 11px;
+      color: var(--ink-subtle);
+      opacity: 0.45;
+    }
+
+    /* Zero-JS plain gray text toggle for Linear / Log market cap axis */
+    .scale-toggle-input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      pointer-events: none;
+    }
+
+    .scale-switch {
+      font-size: 11px;
+      color: var(--ink-subtle);
+      cursor: pointer;
+      user-select: none;
+      transition: color 0.14s ease;
+    }
+    .scale-switch:hover {
+      color: var(--ink-muted);
+    }
+    .scale-opt-linear {
+      color: var(--ink-muted);
+      font-weight: 600;
+    }
+    .scale-opt-log {
+      color: var(--ink-subtle);
+      font-weight: 400;
+      opacity: 0.72;
+    }
+    .hero-view {
+      position: relative;
+      width: 100%;
+    }
+    .hero-view-log {
+      display: none;
+    }
+    .scale-toggle-input:checked ~ .curve-head .scale-opt-linear {
+      color: var(--ink-subtle);
+      font-weight: 400;
+      opacity: 0.72;
+    }
+    .scale-toggle-input:checked ~ .curve-head .scale-opt-log {
+      color: var(--ink-muted);
+      font-weight: 600;
+      opacity: 1;
+    }
+    .scale-toggle-input:checked ~ .hero-canvas .hero-view-linear {
+      display: none;
+    }
+    .scale-toggle-input:checked ~ .hero-canvas .hero-view-log {
+      display: block;
     }
 
     .hero-canvas {
@@ -424,15 +488,18 @@
       position: absolute;
       top: 10px;
       left: 58px;
-      width: 274px;
+      width: max-content;
+      max-width: calc(100% - 108px);
       display: grid;
       pointer-events: none;
-      z-index: 4;
+      z-index: 50;
     }
 
     .loupe-card {
       grid-area: 1 / 1;
-      background: rgba(255, 255, 255, 0.94);
+      justify-self: start;
+      width: 274px;
+      background: rgba(255, 255, 255, 0.95);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       border: 1px solid var(--border);
@@ -443,6 +510,27 @@
       visibility: hidden;
       transform: translateY(4px);
       transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+
+    .loupe-card.has-zoom {
+      width: 536px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    .loupe-pane-zoom {
+      border-left: 1px solid var(--border-soft);
+      padding-left: 14px;
+    }
+
+    .loupe-zoom-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #d97706;
+      flex-shrink: 0;
     }
 
     .loupe-head {
@@ -489,10 +577,68 @@
       transition: opacity 0.16s ease;
     }
 
-    /* Pure-CSS :has() dimming & highlight + dynamic readout & 30d loupe reveal */
-    .market-board:has([data-series]:hover) .series-group,
-    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .series-group {
+    .readout-logo {
+      width: 18px;
+      height: 18px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+
+    /* Borderless strict-height HTML company logo rail on the right edge (true CSS z-index on hover) */
+    .logo-rail {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .rail-logo {
+      position: absolute;
+      transform: translateY(-50%);
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      outline: none;
+      pointer-events: auto;
+      transition: opacity 0.15s ease, transform 0.15s ease, filter 0.15s ease;
+    }
+    .rail-logo img {
+      width: 17px;
+      height: 17px;
+      object-fit: contain;
+      display: block;
+    }
+    .rail-logo-abbr {
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1;
+    }
+    .rail-voyager-dot {
+      position: absolute;
+      top: -1px;
+      right: -1px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #d97706;
+      box-shadow: 0 0 0 1px #ffffff;
+      pointer-events: none;
+    }
+
+    /* Offset hover loupe below top timeline annotation band when milestones are present */
+    .market-board:has(.timeline-marker) .loupe-stage {
+      top: 40px;
+    }
+
+    /* Pure-CSS :has() dimming & highlight + dynamic readout & hover loupe reveal */
+    .market-board:has([data-series]:hover) .hero-canvas .series-group,
+    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .hero-canvas .series-group {
       opacity: 0.08;
+    }
+    .market-board:has([data-series]:hover) .hero-canvas .rail-logo,
+    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .hero-canvas .rail-logo {
+      opacity: 0.18;
     }
     .market-board:has([data-series]:hover) .legend-chip,
     .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .legend-chip {
@@ -505,17 +651,24 @@
     }
 
     {% for sid in all_series_ids %}
-    .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"],
-    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] {
+    .market-board:has([data-series="{{ sid }}"]:hover) .hero-canvas .series-group[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .hero-canvas .series-group[data-series="{{ sid }}"] {
       opacity: 1;
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"] .series-line,
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] .series-line {
-      stroke-width: 2.3;
+      stroke-width: 2.35;
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"] .series-dot,
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] .series-dot {
       opacity: 1;
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .hero-canvas .rail-logo[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .hero-canvas .rail-logo[data-series="{{ sid }}"] {
+      opacity: 1;
+      z-index: 40 !important;
+      transform: translateY(-50%) scale(1.28);
+      filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.26));
     }
     .market-board:has([data-series="{{ sid }}"]:hover) .legend-chip[data-series="{{ sid }}"],
     .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .legend-chip[data-series="{{ sid }}"] {
@@ -719,7 +872,14 @@
       .readout-stage { justify-items: start; }
       .readout-item { align-items: flex-start; }
       .readout-sub { justify-content: flex-start; }
-      .loupe-stage { width: 236px; left: 48px; }
+      .loupe-stage { left: 48px; }
+      .loupe-card, .loupe-card.has-zoom { width: 244px; grid-template-columns: 1fr; }
+      .loupe-pane-zoom {
+        border-left: none;
+        border-top: 1px solid var(--border-soft);
+        padding-left: 0;
+        padding-top: 8px;
+      }
     }
 
     @media (max-width: 600px) {
@@ -729,13 +889,18 @@
       .loupe-stage {
         position: static;
         width: 100%;
+        max-width: 100%;
         margin-top: 8px;
       }
-      .loupe-card { display: none; transform: none; }
+      .loupe-card, .loupe-card.has-zoom { display: none; width: 100%; transform: none; }
       {% for sid in all_series_ids %}
       .market-board:has([data-series="{{ sid }}"]:hover) .loupe-card[data-series="{{ sid }}"],
       .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .loupe-card[data-series="{{ sid }}"] {
         display: block;
+      }
+      .market-board:has([data-series="{{ sid }}"]:hover) .loupe-card.has-zoom[data-series="{{ sid }}"],
+      .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .loupe-card.has-zoom[data-series="{{ sid }}"] {
+        display: grid;
       }
       {% endfor %}
     }
@@ -769,7 +934,9 @@
             {% for card in sec.cards %}
             <div class="readout-item {% if card.is_default %}is-default{% endif %}" data-series="{{ card.id }}">
               <div class="readout-main">
-                {% if card.use_dash %}
+                {% if card.logo_uri %}
+                  <img class="readout-logo" src="{{ card.logo_uri }}" alt="" />
+                {% elif card.use_dash %}
                   <span class="swatch-dash-lg" style="color: {{ card.color }};"></span>
                 {% else %}
                   <span class="swatch-lg" style="background: {{ card.color }};"></span>
@@ -802,32 +969,94 @@
         </div>
 
         <div class="hero-stage">
+          {% if sec.has_scale_toggle %}
+            <input type="checkbox" id="scale-log-{{ sec.id }}" class="scale-toggle-input" aria-label="切换线性或对数纵轴" />
+          {% endif %}
           <div class="curve-head">
             <span class="curve-label">{{ site.long_trend_years }}年</span>
-            {% if sec.scale_tag %}
-              <span class="curve-scale-tag">{{ sec.scale_tag }}</span>
-            {% elif sec.overlay_5y_log %}
-              <span class="curve-scale-tag">对数</span>
-            {% endif %}
+            <div class="curve-head-right">
+              {% if sec.scale_tag %}
+                <span class="curve-scale-tag">{{ sec.scale_tag }}</span>
+              {% elif sec.overlay_5y_log %}
+                <span class="curve-scale-tag">对数</span>
+              {% endif %}
+              {% if sec.has_scale_toggle %}
+                <span class="curve-scale-sep">·</span>
+                <label class="scale-switch" for="scale-log-{{ sec.id }}"><span class="scale-opt-linear">线性</span> / <span class="scale-opt-log">对数</span></label>
+              {% endif %}
+            </div>
           </div>
           <div class="hero-canvas">
-            {{ sec.overlay_5y_svg | safe }}
+            <div class="hero-view hero-view-linear">
+              {{ sec.overlay_5y_svg | safe }}
+              {% if sec.logo_rail_linear %}
+              <div class="logo-rail">
+                {% for item in sec.logo_rail_linear %}
+                <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
+                  {% if item.logo_uri %}
+                    <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
+                  {% else %}
+                    <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
+                  {% endif %}
+                  {% if item.is_zoom_member %}
+                    <span class="rail-voyager-dot" aria-hidden="true"></span>
+                  {% endif %}
+                </span>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </div>
+            {% if sec.has_scale_toggle and sec.overlay_5y_log_svg %}
+            <div class="hero-view hero-view-log">
+              {{ sec.overlay_5y_log_svg | safe }}
+              {% if sec.logo_rail_log %}
+              <div class="logo-rail">
+                {% for item in sec.logo_rail_log %}
+                <span class="rail-logo" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; right: {{ item.right_px }}px; z-index: {{ item.z_base }};">
+                  {% if item.logo_uri %}
+                    <img src="{{ item.logo_uri }}" alt="{{ item.name }}" />
+                  {% else %}
+                    <span class="rail-logo-abbr" style="color: {{ item.color }};">{{ item.name[:2] }}</span>
+                  {% endif %}
+                  {% if item.is_zoom_member %}
+                    <span class="rail-voyager-dot" aria-hidden="true"></span>
+                  {% endif %}
+                </span>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </div>
+            {% endif %}
             <div class="loupe-stage" aria-hidden="true">
               {% for card in sec.cards %}
               {% if card.has_data and card.curve_30d_svg %}
-              <div class="loupe-card" data-series="{{ card.id }}">
-                <div class="loupe-head">
-                  <span class="loupe-title">
-                    {% if card.use_dash %}
-                      <span class="swatch-dash" style="color: {{ card.color }};"></span>
-                    {% else %}
-                      <span class="swatch" style="background: {{ card.color }};"></span>
-                    {% endif %}
-                    <span>{{ sec.loupe_label or ('近' ~ site.trend_days ~ '日') }}</span>
-                  </span>
-                  <span class="loupe-pct {{ card.delta_30d_class }}">{{ card.pct_30d_fmt }}</span>
+              <div class="loupe-card{% if card.zoom_loupe %} has-zoom{% endif %}" data-series="{{ card.id }}">
+                <div class="loupe-pane">
+                  <div class="loupe-head">
+                    <span class="loupe-title">
+                      {% if card.use_dash %}
+                        <span class="swatch-dash" style="color: {{ card.color }};"></span>
+                      {% else %}
+                        <span class="swatch" style="background: {{ card.color }};"></span>
+                      {% endif %}
+                      <span>{{ sec.loupe_label or ('近' ~ site.trend_days ~ '日') }}</span>
+                    </span>
+                    <span class="loupe-pct {{ card.delta_30d_class }}">{{ card.pct_30d_fmt }}</span>
+                  </div>
+                  {{ card.curve_30d_svg | safe }}
                 </div>
-                {{ card.curve_30d_svg | safe }}
+                {% if card.zoom_loupe %}
+                <div class="loupe-pane loupe-pane-zoom">
+                  <div class="loupe-head">
+                    <span class="loupe-title">
+                      <span class="loupe-zoom-dot" aria-hidden="true"></span>
+                      <span>{{ card.zoom_loupe.title }}</span>
+                    </span>
+                    <span class="loupe-pct {{ card.zoom_loupe.delta_class }}">{{ card.zoom_loupe.pct_fmt }}</span>
+                  </div>
+                  {{ card.zoom_loupe.svg | safe }}
+                </div>
+                {% endif %}
               </div>
               {% endif %}
               {% endfor %}
@@ -835,6 +1064,7 @@
           </div>
         </div>
 
+        {% if not sec.hide_legend_bar %}
         <div class="legend-bar">
           {% for lgroup in sec.legend_groups %}
             {% if not loop.first %}
@@ -852,6 +1082,7 @@
             {% endfor %}
           {% endfor %}
         </div>
+        {% endif %}
       </div>
     </section>
     {% endfor %}

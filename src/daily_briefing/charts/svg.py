@@ -30,6 +30,16 @@ class OverlaySeries:
     color: str
     points: list[MetricSeriesPoint]
     is_index: bool = False
+    logo_data_uri: str = ""
+    is_zoom_member: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineEvent:
+    date: str
+    label: str
+    description: str = ""
+    highlight: bool = False
 
 
 COLOR_UP_RED = "#b42318"
@@ -300,11 +310,13 @@ def render_compact_curve_svg(
     show_price_axis: bool = False,
     unit_suffix: str = "",
     show_zero_line: bool = False,
+    signed_pct: bool = False,
+    event_date: str | None = None,
     theme_name: str = "swiss",
 ) -> str:
     """Render an ultra-clean curve mapped by real calendar dates across [window_start, window_end].
 
-    When show_price_axis=True (e.g., single-stock 30-day loupe or macro solo-scale loupe),
+    When show_price_axis=True (e.g., single-stock 30-day loupe, Voyager event loupe, or macro solo-scale loupe),
     displays exact high/low absolute ticks on the left Y-axis.
     """
     palette = get_svg_theme(theme_name)
@@ -322,6 +334,9 @@ def render_compact_curve_svg(
     full_values = [p.value for p in clipped]
     raw_min = min(full_values)
     raw_max = max(full_values)
+    if show_zero_line:
+        raw_min = min(raw_min, 0.0)
+        raw_max = max(raw_max, 0.0)
     full_start = clipped[0].date
     full_end = clipped[-1].date
 
@@ -379,6 +394,11 @@ def render_compact_curve_svg(
         end_lbl = axis_end_str[5:]
 
     def _fmt_tick(v: float) -> str:
+        if signed_pct:
+            if abs(v) < 0.05:
+                return "0%"
+            sign = "+" if v > 0 else ""
+            return f"{sign}{v:.1f}%"
         if unit_suffix == "%":
             return f"{v:.2f}%" if abs(vmax - vmin) < 2.5 else f"{v:.1f}%"
         return f"{compact_price(v)}{unit_suffix}"
@@ -413,13 +433,27 @@ def render_compact_curve_svg(
             f"{escape(_fmt_tick(raw_min))}</text>"
         )
 
+    event_markup = ""
+    if event_date and axis_start_str <= event_date <= axis_end_str:
+        ev_dt = datetime.strptime(event_date, "%Y-%m-%d")
+        ex = pad_left + plot_w * max(0.0, min(1.0, (ev_dt - axis_start_dt).days / total_span_days))
+        event_markup = (
+            f'<line x1="{ex:.1f}" y1="{pad_top:.1f}" x2="{ex:.1f}" y2="{baseline_y:.1f}" '
+            f'stroke="#d97706" stroke-opacity="0.72" stroke-width="1.05" stroke-dasharray="2.5 2.5" />'
+            f'<circle cx="{ex:.1f}" cy="{pad_top:.1f}" r="2.0" fill="#d97706" />'
+        )
+
     series_markup = ""
     if len(coords) >= 2:
         line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+        area_base_y = baseline_y
+        if show_zero_line and vmin <= 0.0 <= vmax:
+            z_ratio = (0.0 - vmin) / max(vmax - vmin, 1e-9)
+            area_base_y = pad_top + plot_h * (1.0 - z_ratio)
         area_pts = (
-            f"{coords[0][0]:.1f},{baseline_y:.1f} "
+            f"{coords[0][0]:.1f},{area_base_y:.1f} "
             + line_pts
-            + f" {coords[-1][0]:.1f},{baseline_y:.1f}"
+            + f" {coords[-1][0]:.1f},{area_base_y:.1f}"
         )
         sparse_dots = ""
         if len(coords) <= 15:
@@ -442,6 +476,7 @@ def render_compact_curve_svg(
         + axis_markup
         + f'<line x1="{pad_left:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_right:.1f}" y2="{baseline_y:.1f}" '
         f'stroke="{palette.axis_line}" stroke-width="0.9" />'
+        + event_markup
         + series_markup
         + f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="2.9" fill="{color}" '
         f'stroke="{palette.dot_halo}" stroke-width="1.4" />'
@@ -651,6 +686,212 @@ def _pick_linear_pct_ticks(ymin: float, ymax: float) -> list[float]:
     return ticks
 
 
+def _estimate_label_width(text: str, font_px: float = 9.0) -> float:
+    w = 0.0
+    for ch in text:
+        w += font_px * 1.05 if ord(ch) > 127 else font_px * 0.62
+    return w
+
+
+def _render_timeline_annotations(
+    events: list[TimelineEvent],
+    *,
+    axis_start_dt: datetime,
+    total_span_days: float,
+    pad_left: float,
+    plot_w: float,
+    pad_top: float,
+    baseline_y: float,
+    palette: SvgTheme,
+) -> str:
+    """Render vertical milestone hairlines with non-overlapping 1-2 lane micro-labels above the plot."""
+    if not events:
+        return ""
+    plot_right = pad_left + plot_w
+    positioned: list[tuple[float, TimelineEvent]] = []
+    for ev in events:
+        try:
+            ev_dt = datetime.strptime(ev.date, "%Y-%m-%d")
+        except ValueError:
+            continue
+        xr = (ev_dt - axis_start_dt).days / total_span_days
+        if -0.01 <= xr <= 1.01:
+            ex = pad_left + plot_w * max(0.0, min(1.0, xr))
+            positioned.append((ex, ev))
+    if not positioned:
+        return ""
+
+    positioned.sort(key=lambda t: t[0])
+    # Two horizontal lanes in pad_top strip when >=2 events, else single lane right above plot
+    lane_ys = (12.0, 24.5) if len(positioned) >= 2 else (14.5,)
+    lane_right_edges = [-1e9 for _ in lane_ys]
+    parts: list[str] = []
+
+    for ex, ev in positioned:
+        lbl = ev.label
+        est_w = _estimate_label_width(lbl, 9.0)
+        if ex - est_w * 0.5 < pad_left:
+            anchor = "start"
+            tx = max(pad_left, ex - 2.0)
+            x0, x1 = tx, tx + est_w
+        elif ex + est_w * 0.5 > plot_right:
+            anchor = "end"
+            tx = min(plot_right, ex + 2.0)
+            x0, x1 = tx - est_w, tx
+        else:
+            anchor = "middle"
+            tx = ex
+            x0, x1 = tx - est_w * 0.5, tx + est_w * 0.5
+
+        chosen_lane = 0
+        for li, right_edge in enumerate(lane_right_edges):
+            if x0 >= right_edge + 10.0:
+                chosen_lane = li
+                break
+        else:
+            # Pick whichever lane frees up soonest
+            chosen_lane = min(range(len(lane_right_edges)), key=lambda i: lane_right_edges[i])
+        lane_right_edges[chosen_lane] = max(lane_right_edges[chosen_lane], x1)
+        ly = lane_ys[chosen_lane]
+
+        if ev.highlight:
+            line_col = "#d97706"
+            line_op = "0.72"
+            line_sw = "1.15"
+            text_col = "#b45309"
+            fw = "600"
+            dot_r = "2.5"
+        else:
+            line_col = palette.axis_line
+            line_op = "0.85"
+            line_sw = "0.95"
+            text_col = palette.axis_text
+            fw = "500"
+            dot_r = "2.0"
+
+        tip_text = f"{ev.date} · {ev.label}" + (f" — {ev.description}" if ev.description else "")
+        parts.append(
+            f'<g class="timeline-marker{" is-highlight" if ev.highlight else ""}">'
+            f"<title>{escape(tip_text)}</title>"
+            f'<line x1="{ex:.1f}" y1="{ly + 3.0:.1f}" x2="{ex:.1f}" y2="{baseline_y:.1f}" '
+            f'stroke="{line_col}" stroke-opacity="{line_op}" stroke-width="{line_sw}" stroke-dasharray="2.5 3" />'
+            f'<circle cx="{ex:.1f}" cy="{pad_top:.1f}" r="{dot_r}" fill="{line_col}" />'
+            f'<text x="{tx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
+            f'font-size="9" font-weight="{fw}" fill="{text_col}" '
+            f'font-family="-apple-system,BlinkMacSystemFont,sans-serif">{escape(lbl)}</text>'
+            f"</g>"
+        )
+    return "".join(parts)
+
+
+def _render_right_logo_dock(
+    endpoints: list[tuple[OverlaySeries, float, float, str]],
+    *,
+    plot_right: float,
+    pad_top: float,
+    baseline_y: float,
+    palette: SvgTheme,
+) -> str:
+    """Pack official company logo badges beside the right edge of curves at each tier's true Y-level."""
+    if not endpoints:
+        return ""
+
+    box = 20.0
+    half = box / 2.0
+    col_step = 24.0
+    max_cols = 5
+    merge_dy = 13.5
+    min_row_gap = 22.5
+    x_first_center = plot_right + 16.0 + half
+
+    # Sort descending by value (ascending by SVG y: top = highest market cap)
+    ordered = sorted(endpoints, key=lambda e: e[2])
+
+    # Cluster nearby endpoints into horizontal tier rows (up to 5 logos per row)
+    rows: list[list[tuple[OverlaySeries, float, float, str]]] = []
+    for ep in ordered:
+        if (
+            rows
+            and len(rows[-1]) < max_cols
+            and abs(ep[2] - rows[-1][0][2]) <= merge_dy
+        ):
+            rows[-1].append(ep)
+        else:
+            rows.append([ep])
+
+    # Compute ideal row center Y and relax vertically to prevent any row overlap
+    row_ys = [sum(ep[2] for ep in r) / len(r) for r in rows]
+    min_y = pad_top + half
+    max_y = baseline_y + 4.0
+
+    # Bottom-up pass first (pushes crowded bottom tiers gently upward so nothing clips below X-axis)
+    if row_ys:
+        row_ys[-1] = min(row_ys[-1], max_y)
+        for i in range(len(row_ys) - 2, -1, -1):
+            if row_ys[i + 1] - row_ys[i] < min_row_gap:
+                row_ys[i] = row_ys[i + 1] - min_row_gap
+        # Top-down clamp so top rows never exceed pad_top
+        row_ys[0] = max(row_ys[0], min_y)
+        for i in range(1, len(row_ys)):
+            if row_ys[i] - row_ys[i - 1] < min_row_gap:
+                row_ys[i] = row_ys[i - 1] + min_row_gap
+
+    parts: list[str] = []
+    for row, ry in zip(rows, row_ys):
+        for col_idx, (s, last_x, last_y, tip_text) in enumerate(row):
+            cx = x_first_center + col_idx * col_step
+            cy = ry
+            bx = cx - half
+            by = cy - half
+            sid = escape(s.series_id)
+            col = escape(s.color)
+            zoom_cls = " is-zoom-member" if s.is_zoom_member else ""
+            primary_cls = " is-row-lead" if col_idx == 0 else ""
+
+            # Crisp elbow leader connecting curve endpoint to its borderless logo
+            mid_x = plot_right + 8.0
+            leader_pts = f"{last_x:.1f},{last_y:.1f} {mid_x:.1f},{cy:.1f} {bx:.1f},{cy:.1f}"
+            leader = (
+                f'<polyline class="end-logo-leader{primary_cls}" points="{leader_pts}" '
+                f'fill="none" stroke="{col}" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round" />'
+            )
+
+            if s.logo_data_uri:
+                img_pad = 1.5
+                inner = (
+                    f'<image class="end-logo-img" href="{escape(s.logo_data_uri)}" '
+                    f'x="{bx + img_pad:.1f}" y="{by + img_pad:.1f}" '
+                    f'width="{box - 2 * img_pad:.1f}" height="{box - 2 * img_pad:.1f}" '
+                    f'preserveAspectRatio="xMidYMid meet" />'
+                )
+            else:
+                abbr = escape((s.name[:2] if len(s.name) <= 2 else s.name[:1]).upper())
+                inner = (
+                    f'<text x="{cx:.1f}" y="{cy + 3.2:.1f}" text-anchor="middle" '
+                    f'font-size="9" font-weight="700" fill="{col}" '
+                    f'font-family="-apple-system,BlinkMacSystemFont,sans-serif">{abbr}</text>'
+                )
+
+            voyager_dot = (
+                f'<circle cx="{bx + box - 1.5:.1f}" cy="{by + 1.5:.1f}" r="2.2" '
+                f'fill="#d97706" stroke="{palette.dot_halo}" stroke-width="0.9" />'
+                if s.is_zoom_member
+                else ""
+            )
+
+            parts.append(
+                f'<g class="end-logo{zoom_cls}" tabindex="0" data-series="{sid}">'
+                f"<title>{tip_text}</title>"
+                f"{leader}"
+                f'<rect x="{bx:.1f}" y="{by:.1f}" width="{box:.1f}" height="{box:.1f}" fill="transparent" />'
+                f"{inner}"
+                f"{voyager_dot}"
+                f"</g>"
+            )
+
+    return "".join(parts)
+
+
 def render_overlay_chart_svg(
     series_list: list[OverlaySeries],
     *,
@@ -664,6 +905,12 @@ def render_overlay_chart_svg(
     show_zero_line: bool = True,
     show_tail_band: bool = True,
     allow_log: bool = True,
+    force_log: bool = False,
+    timeline_events: list[TimelineEvent] | None = None,
+    show_right_logos: bool = False,
+    logo_rail_gutter: bool = False,
+    out_endpoints: list[dict[str, object]] | None = None,
+    show_vertex_dots: bool = False,
     theme_name: str = "swiss",
 ) -> tuple[str, bool]:
     """Render a multi-series overlay SVG with zero-JS hover hooks.
@@ -673,7 +920,7 @@ def render_overlay_chart_svg(
     - value_mode="raw": plots true absolute values (e.g., interest rates % or macro YoY %)
       directly on a linear Y-axis with optional 0% dashed baseline.
     - value_mode="market_cap": plots USD total market cap (input in Trillions USD) on a pure
-      linear Y-axis anchored at 0.
+      linear Y-axis anchored at 0, or on a logarithmic scale when force_log=True.
     Returns (svg_html, used_log_scale).
     """
     palette = get_svg_theme(theme_name)
@@ -700,19 +947,30 @@ def render_overlay_chart_svg(
         )
 
     use_log = False
-    if not is_abs and allow_log:
+    if is_mcap:
+        use_log = bool(force_log)
+    elif not is_abs and allow_log:
         max_pct = (max(all_y_raw) - 1.0) * 100.0
-        use_log = multi_year and max_pct > 150.0
+        use_log = bool(force_log) or (multi_year and max_pct > 150.0)
 
     def to_y_space(val_or_ratio: float) -> float:
-        if is_abs:
+        if is_mcap:
+            return math.log(max(val_or_ratio, 1e-4)) if use_log else val_or_ratio
+        if is_raw:
             return val_or_ratio
         if use_log:
             return math.log(max(val_or_ratio, 0.05))
         return (val_or_ratio - 1.0) * 100.0
 
     y_vals = [to_y_space(v) for v in all_y_raw]
-    if is_mcap:
+    if is_mcap and use_log:
+        raw_ymin = min(y_vals)
+        raw_ymax = max(y_vals)
+        y_span = max(raw_ymax - raw_ymin, 0.5)
+        y_pad = y_span * 0.08
+        ymin = raw_ymin - y_pad
+        ymax = raw_ymax + y_pad
+    elif is_mcap:
         raw_ymin = 0.0
         raw_ymax = max(max(y_vals), 0.01)
         ymin = 0.0
@@ -731,16 +989,33 @@ def render_overlay_chart_svg(
         raw_ymin = min(min(y_vals), 0.0)
         raw_ymax = max(max(y_vals), 0.0)
         y_span = raw_ymax - raw_ymin
-        y_pad = max(y_span * 0.09, 0.08 if use_log else 2.5)
+        y_pad = max(y_span * 0.10, 0.08 if use_log else (1.5 if show_vertex_dots else 2.5))
         ymin = raw_ymin - y_pad
         ymax = raw_ymax + y_pad
 
+    axis_start_dt = datetime.strptime(window_start, "%Y-%m-%d")
+    axis_end_dt = datetime.strptime(window_end, "%Y-%m-%d")
+    total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
+
+    visible_events = [
+        ev for ev in (timeline_events or [])
+        if window_start <= ev.date <= window_end
+    ]
+    has_right_logos = show_right_logos and (not logo_rail_gutter) and len(valid_series) > 0
+
     pad_left = 48.0 if is_abs else 46.0
-    pad_right = 12.0
-    pad_top = 12.0
+    pad_right = 44.0 if logo_rail_gutter else (148.0 if has_right_logos else 12.0)
+    if len(visible_events) >= 2:
+        pad_top = 36.0
+    elif len(visible_events) == 1:
+        pad_top = 24.0
+    else:
+        pad_top = 12.0
     pad_bottom = 24.0
     plot_w = width - pad_left - pad_right
     plot_h = height - pad_top - pad_bottom
+    plot_right = width - pad_right
+    baseline_y = pad_top + plot_h
 
     def map_y(yv: float) -> float:
         ratio = (yv - ymin) / max(ymax - ymin, 1e-9)
@@ -748,7 +1023,10 @@ def render_overlay_chart_svg(
 
     # Pick clean non-overlapping horizontal gridlines
     raw_step = 1.0
-    if is_mcap:
+    if is_mcap and use_log:
+        candidate_caps = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0]
+        in_range = [c for c in candidate_caps if ymin <= to_y_space(c) <= ymax]
+    elif is_mcap:
         in_range, raw_step = _pick_linear_ticks(
             ymin,
             ymax,
@@ -769,15 +1047,20 @@ def render_overlay_chart_svg(
     else:
         in_range = _pick_linear_pct_ticks(ymin, ymax)
 
-    # Prioritize 0% (when shown), then highest/lowest, keeping >= 24px vertical spacing
+    # Prioritize 0% / round powers of 10, keeping >= 24px vertical spacing
     selected_ticks: list[tuple[float, float]] = []
-    prioritized = sorted(
-        in_range,
-        key=lambda v: (0 if ((show_zero_line or is_mcap) and abs(v) < 1e-6) else 1, -abs(v)),
-    )
+    if is_mcap and use_log:
+        round_anchors = {0.01, 0.1, 1.0, 5.0}
+        prioritized = sorted(in_range, key=lambda v: (0 if v in round_anchors else 1, -v))
+    else:
+        prioritized = sorted(
+            in_range,
+            key=lambda v: (0 if ((show_zero_line or is_mcap) and abs(v) < 1e-6) else 1, -abs(v)),
+        )
+    min_tick_gap = 26.0 if (is_mcap and use_log) else 24.0
     for tick_val in prioritized:
-        py = map_y(tick_val if is_abs else to_y_space(1.0 + tick_val / 100.0))
-        if all(abs(py - existing_y) >= 24.0 for _, existing_y in selected_ticks):
+        py = map_y(to_y_space(tick_val) if is_abs else to_y_space(1.0 + tick_val / 100.0))
+        if all(abs(py - existing_y) >= min_tick_gap for _, existing_y in selected_ticks):
             selected_ticks.append((tick_val, py))
     selected_ticks.sort(key=lambda t: t[1])
 
@@ -797,12 +1080,11 @@ def render_overlay_chart_svg(
             )
         else:
             tick_lbl = _format_pct_tick(tick_val)
-        # Skip drawing a redundant gridline directly on top of the bottom baseline when tick_val == 0 in market_cap mode
         grid_line = (
             ""
-            if (is_mcap and abs(tick_val) < 1e-6)
+            if (is_mcap and (not use_log) and abs(tick_val) < 1e-6)
             else (
-                f'<line x1="{pad_left:.1f}" y1="{py:.1f}" x2="{width - pad_right:.1f}" y2="{py:.1f}" '
+                f'<line x1="{pad_left:.1f}" y1="{py:.1f}" x2="{plot_right:.1f}" y2="{py:.1f}" '
                 f'stroke="{stroke}" stroke-width="1"{dash} />'
             )
         )
@@ -813,24 +1095,19 @@ def render_overlay_chart_svg(
             f"{escape(tick_lbl)}</text>"
         )
 
-    axis_start_dt = datetime.strptime(window_start, "%Y-%m-%d")
-    axis_end_dt = datetime.strptime(window_end, "%Y-%m-%d")
-    total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
-    baseline_y = pad_top + plot_h
-
     # Subtle trailing 30-day highlight band on hero canvases that use a 30-day hover loupe
     tail_band = ""
     if show_tail_band and multi_year and total_span_days > 90:
         band_x_ratio = max(0.0, (total_span_days - 30.0) / total_span_days)
         band_x = pad_left + plot_w * band_x_ratio
-        band_w = max(4.0, (width - pad_right) - band_x)
+        band_w = max(4.0, plot_right - band_x)
         tail_band = (
             f'<rect x="{band_x:.1f}" y="{pad_top:.1f}" width="{band_w:.1f}" height="{plot_h:.1f}" '
             f'fill="{palette.axis_line}" fill-opacity="0.22" />'
         )
 
     x_axis_parts = [
-        f'<line x1="{pad_left:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_right:.1f}" y2="{baseline_y:.1f}" '
+        f'<line x1="{pad_left:.1f}" y1="{baseline_y:.1f}" x2="{plot_right:.1f}" y2="{baseline_y:.1f}" '
         f'stroke="{palette.axis_line}" stroke-width="1" />',
     ]
 
@@ -849,11 +1126,9 @@ def render_overlay_chart_svg(
             return True
 
         if total_span_days <= 420:
-            # 1-year horizon: crisp bi-monthly calendar ticks (YY-MM) with delicate vertical hairlines
             _add_x_tick(pad_left, window_start[2:7], "start")
-            _add_x_tick(width - pad_right, window_end[5:], "end")
+            _add_x_tick(plot_right, window_end[5:], "end")
             cur_y, cur_m = axis_start_dt.year, axis_start_dt.month
-            # Advance to first 1st-of-month after axis_start_dt
             for _ in range(15):
                 cur_m += 1
                 if cur_m > 12:
@@ -862,7 +1137,6 @@ def render_overlay_chart_svg(
                 m_dt = datetime(cur_y, cur_m, 1)
                 if m_dt >= axis_end_dt:
                     break
-                # Pick even months (or every 2nd month) for uncluttered Swiss rhythm
                 if cur_m % 2 != 0:
                     continue
                 xr = (m_dt - axis_start_dt).days / total_span_days
@@ -875,11 +1149,10 @@ def render_overlay_chart_svg(
                         )
                         _add_x_tick(tx, f"{cur_y % 100:02d}-{cur_m:02d}", "middle", min_gap=52.0)
         else:
-            # Multi-year horizon (>1y): yearly ticks positioned at exact Jan 1 calendar dates
             start_yr = axis_start_dt.year
             end_yr = axis_end_dt.year
             _add_x_tick(pad_left, str(start_yr), "start")
-            _add_x_tick(width - pad_right, window_end[5:], "end")
+            _add_x_tick(plot_right, window_end[5:], "end")
             for yr in range(start_yr + 1, end_yr + 1):
                 yr_dt = datetime(yr, 1, 1)
                 xr = (yr_dt - axis_start_dt).days / total_span_days
@@ -891,6 +1164,24 @@ def render_overlay_chart_svg(
                             f'stroke="{palette.grid}" stroke-width="0.8" />'
                         )
                         _add_x_tick(tx, str(yr), "middle", min_gap=48.0)
+    elif total_span_days <= 20 and show_vertex_dots:
+        # Short event zoom window: mark actual trading dates cleanly without collisions
+        all_dates = sorted({p.date for _, _, pts in valid_series for p in pts if window_start <= p.date <= window_end})
+        placed_x_short: list[float] = []
+        for idx_d, d_str in enumerate(all_dates):
+            d_dt = datetime.strptime(d_str, "%Y-%m-%d")
+            xr = max(0.0, min(1.0, (d_dt - axis_start_dt).days / total_span_days))
+            tx = pad_left + plot_w * xr
+            anchor = "start" if idx_d == 0 else ("end" if idx_d == len(all_dates) - 1 else "middle")
+            if all(abs(tx - px) >= 44.0 for px in placed_x_short) or idx_d in (0, len(all_dates) - 1):
+                if idx_d == len(all_dates) - 1 and placed_x_short and abs(tx - placed_x_short[-1]) < 40.0:
+                    continue
+                placed_x_short.append(tx)
+                x_axis_parts.append(
+                    f'<text x="{tx:.1f}" y="{height - 5:.1f}" text-anchor="{anchor}" '
+                    f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+                    f"{escape(d_str[5:])}</text>"
+                )
     else:
         mid_dt = axis_start_dt + (axis_end_dt - axis_start_dt) / 2
         if multi_year and total_span_days <= 420:
@@ -913,11 +1204,22 @@ def render_overlay_chart_svg(
                 f'<text x="{pad_left + plot_w * 0.5:.1f}" y="{height - 5:.1f}" text-anchor="middle" '
                 f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
                 f"{escape(mid_lbl)}</text>",
-                f'<text x="{width - pad_right:.1f}" y="{height - 5:.1f}" text-anchor="end" '
+                f'<text x="{plot_right:.1f}" y="{height - 5:.1f}" text-anchor="end" '
                 f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
                 f"{escape(end_lbl)}</text>",
             ]
         )
+
+    timeline_markup = _render_timeline_annotations(
+        visible_events,
+        axis_start_dt=axis_start_dt,
+        total_span_days=total_span_days,
+        pad_left=pad_left,
+        plot_w=plot_w,
+        pad_top=pad_top,
+        baseline_y=baseline_y,
+        palette=palette,
+    )
 
     has_mixed_kinds = (
         not is_abs
@@ -926,6 +1228,7 @@ def render_overlay_chart_svg(
     )
     max_pts = 220 if width >= 700 else 120
     series_groups: list[str] = []
+    logo_endpoints: list[tuple[OverlaySeries, float, float, str]] = []
     for s, base, full_pts in valid_series:
         plot_pts = _downsample_series(full_pts, max_points=max_pts)
         coords: list[tuple[float, float]] = []
@@ -960,9 +1263,17 @@ def render_overlay_chart_svg(
         sid = escape(s.series_id)
         col = escape(s.color)
         last_x, last_y = coords[-1]
-        group_cls = "series-group is-index" if s.is_index else "series-group is-stock"
+        zoom_cls = " is-zoom-member" if s.is_zoom_member else ""
+        group_cls = ("series-group is-index" if s.is_index else "series-group is-stock") + zoom_cls
         dash_attr = ' stroke-dasharray="5 3.5"' if (s.is_index and has_mixed_kinds) else ""
-        base_sw = "1.35" if is_raw else ("1.15" if is_mcap else ("1.25" if s.is_index else "1.05"))
+        if show_vertex_dots:
+            base_sw = "1.7"
+        elif is_raw:
+            base_sw = "1.35"
+        elif is_mcap:
+            base_sw = "1.15"
+        else:
+            base_sw = "1.25" if s.is_index else "1.05"
 
         if len(coords) >= 2:
             line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
@@ -975,11 +1286,12 @@ def render_overlay_chart_svg(
         else:
             poly_markup = ""
 
-        # Subtle vertex nodes on monthly/quarterly macro series for crisp periodicity legibility
+        # Subtle vertex nodes on monthly/quarterly macro series or short event zoom windows
         vertex_dots = ""
-        if is_raw and 2 <= len(coords) <= 18:
+        if (is_raw and 2 <= len(coords) <= 18) or (show_vertex_dots and 2 <= len(coords) <= 35):
+            r_dot = "2.4" if show_vertex_dots else "2.1"
             vertex_dots = "".join(
-                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.1" fill="{col}" stroke="{palette.dot_halo}" stroke-width="0.9" />'
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_dot}" fill="{col}" stroke="{palette.dot_halo}" stroke-width="0.9" />'
                 for cx, cy in coords[:-1]
             )
 
@@ -992,9 +1304,41 @@ def render_overlay_chart_svg(
             f'fill="{col}" stroke="{palette.dot_halo}" stroke-width="1.5" />'
             f"</g>"
         )
+        if has_right_logos:
+            logo_endpoints.append((s, last_x, last_y, tip))
+        if out_endpoints is not None:
+            raw_tip = (
+                f"{s.name} · 市值 {_format_market_cap_compact(full_pts[-1].value)}美元"
+                if is_mcap
+                else s.name
+            )
+            out_endpoints.append(
+                {
+                    "id": s.series_id,
+                    "name": s.name,
+                    "color": s.color,
+                    "logo_uri": s.logo_data_uri,
+                    "is_zoom_member": s.is_zoom_member,
+                    "last_y": last_y,
+                    "y_pct": round((last_y / height) * 100.0, 4),
+                    "tip": raw_tip,
+                }
+            )
+
+    right_logos_markup = (
+        _render_right_logo_dock(
+            logo_endpoints,
+            plot_right=plot_right,
+            pad_top=pad_top,
+            baseline_y=baseline_y,
+            palette=palette,
+        )
+        if has_right_logos
+        else ""
+    )
 
     if is_mcap:
-        svg_label = escape("核心个股1年期美元总市值走势（线性坐标）")
+        svg_label = escape("核心个股1年期美元总市值走势（对数坐标）" if use_log else "核心个股1年期美元总市值走势（线性坐标）")
     elif is_raw:
         svg_label = escape("宏观指标1年期绝对走势叠加")
     else:
@@ -1006,7 +1350,9 @@ def render_overlay_chart_svg(
         + tail_band
         + "".join(grid_parts)
         + "".join(x_axis_parts)
+        + timeline_markup
         + "".join(series_groups)
+        + right_logos_markup
         + "</svg>"
     )
     return svg, use_log

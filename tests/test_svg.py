@@ -203,3 +203,41 @@ def test_overlay_chart_linear_market_cap_mode() -> None:
     m = re.search(r'data-series="ant".*?<polyline class="series-line" points="([0-9.]+),', svg, re.S)
     assert m is not None
     assert float(m.group(1)) > 850.0
+
+
+def test_overlay_chart_timeline_markers_and_right_logos() -> None:
+    from daily_briefing.charts.svg import OverlaySeries, TimelineEvent, render_overlay_chart_svg
+
+    shop = OverlaySeries(
+        series_id="shop",
+        name="Shopify",
+        color="#65a30d",
+        points=[
+            MetricSeriesPoint(date="2026-12-18", value=165.71),
+            MetricSeriesPoint(date="2026-12-21", value=173.65),
+            MetricSeriesPoint(date="2026-12-24", value=179.99),
+        ],
+        logo_data_uri="data:image/png;base64,AAAA",
+        is_zoom_member=True,
+    )
+    svg, used_log = render_overlay_chart_svg(
+        [shop],
+        window_start="2026-12-18",
+        window_end="2026-12-24",
+        multi_year=False,
+        width=620,
+        height=192,
+        value_mode="pct_change",
+        allow_log=False,
+        timeline_events=[TimelineEvent(date="2026-12-21", label="Voyager 宣布", highlight=True)],
+        show_right_logos=True,
+        show_vertex_dots=True,
+        theme_name="swiss",
+    )
+    assert used_log is False
+    assert "timeline-marker is-highlight" in svg
+    assert ">Voyager 宣布<" in svg
+    assert 'class="end-logo is-zoom-member"' in svg
+    assert 'data:image/png;base64,AAAA' in svg
+    assert ">12-18<" in svg and ">12-21<" in svg and ">12-24<" in svg
+

@@ -7,9 +7,11 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ..ai.processors import normalize_rank_label
+from ..charts.logos import load_logo_data_uri
 from ..charts.svg import (
     DEFAULT_SERIES_PALETTE,
     OverlaySeries,
+    TimelineEvent,
     compact_price,
     format_number,
     pick_trend_color,
@@ -236,6 +238,8 @@ def build_view_context(
         overlay_5y_inputs: list[OverlaySeries] = []
         default_assigned = False
         is_mcap_board = group.id == "stocks" and any(market_caps.get(it.id) for it in group.items)
+        zoom_member_ids = {mid for zw in group.zoom_windows for mid in zw.item_ids}
+        loaded_by_id: dict[str, tuple[Any, str, str, list[MetricSeriesPoint], MetricSeriesPoint]] = {}
 
         loaded_series: list[tuple[Any, str, list[MetricSeriesPoint], list[MetricSeriesPoint], bool, MetricSeriesPoint | None]] = []
         for idx, item in enumerate(group.items):
@@ -260,6 +264,7 @@ def build_view_context(
         )
 
         for item, series_color, series_30d, series_5y, has_full_5y, latest in loaded_series:
+            logo_uri = load_logo_data_uri(item.id, config.project_root) if not item.is_index else ""
             if latest is not None:
                 total_metrics_ok += 1
                 is_default = not default_assigned
@@ -269,6 +274,7 @@ def build_view_context(
 
                 pts_30d = series_30d if series_30d else [latest]
                 pts_5y = series_5y if series_5y else [latest]
+                loaded_by_id[item.id] = (item, series_color, logo_uri, pts_5y, latest)
 
                 cap_usd_latest = market_caps.get(item.id)
                 cap_on_date: float | None = None
@@ -301,6 +307,8 @@ def build_view_context(
                                 color=series_color,
                                 points=cap_pts_5y,
                                 is_index=False,
+                                logo_data_uri=logo_uri,
+                                is_zoom_member=(item.id in zoom_member_ids),
                             )
                         )
                 else:
@@ -311,6 +319,8 @@ def build_view_context(
                             color=series_color,
                             points=pts_5y,
                             is_index=item.is_index,
+                            logo_data_uri=logo_uri,
+                            is_zoom_member=(item.id in zoom_member_ids),
                         )
                     )
 
@@ -392,6 +402,7 @@ def build_view_context(
                         "currency": headline_ccy,
                         "unit": item.unit,
                         "color": series_color,
+                        "logo_uri": logo_uri,
                         "is_index": item.is_index,
                         "use_dash": bool(item.is_index and has_mixed_kinds),
                         "is_default": is_default,
@@ -425,6 +436,7 @@ def build_view_context(
                         "currency": item.currency,
                         "unit": item.unit,
                         "color": series_color,
+                        "logo_uri": logo_uri,
                         "is_index": item.is_index,
                         "use_dash": bool(item.is_index and has_mixed_kinds),
                         "is_default": False,
@@ -459,17 +471,145 @@ def build_view_context(
             else:
                 legend_groups[-1].append(c)
 
+        timeline_ev_objs = [
+            TimelineEvent(
+                date=ev.date,
+                label=ev.label,
+                description=ev.description,
+                highlight=ev.highlight,
+            )
+            for ev in group.timeline_events
+        ]
+        chart_height = (
+            352
+            if (is_mcap_board and timeline_ev_objs)
+            else (332 if is_mcap_board else (304 if timeline_ev_objs else 280))
+        )
+
+        def _prepare_logo_rail(raw_eps: list[dict[str, object]]) -> list[dict[str, Any]]:
+            # Strict exact market-cap vertical height (allow natural overlap), subtle horizontal peek for equal-Y ties
+            ordered = sorted(raw_eps, key=lambda e: float(e["last_y"]))
+            out_rail: list[dict[str, Any]] = []
+            stagger_slots = (18, 9, 1)
+            cluster_idx = 0
+            prev_y: float | None = None
+            n_total = len(ordered)
+            for idx_ep, ep in enumerate(ordered):
+                y_val = float(ep["last_y"])
+                if prev_y is not None and abs(y_val - prev_y) < 10.0:
+                    cluster_idx += 1
+                    right_px = stagger_slots[cluster_idx % len(stagger_slots)]
+                else:
+                    cluster_idx = 0
+                    # Peek if the very next item is also tightly stacked, else sit centered in the rail
+                    next_y = float(ordered[idx_ep + 1]["last_y"]) if idx_ep + 1 < n_total else None
+                    right_px = stagger_slots[0] if (next_y is not None and abs(next_y - y_val) < 10.0) else 12
+                prev_y = y_val
+                out_rail.append(
+                    {
+                        "id": str(ep["id"]),
+                        "name": str(ep["name"]),
+                        "color": str(ep["color"]),
+                        "logo_uri": str(ep["logo_uri"]),
+                        "is_zoom_member": bool(ep["is_zoom_member"]),
+                        "y_pct": float(ep["y_pct"]),
+                        "right_px": right_px,
+                        "z_base": n_total - idx_ep + 2,
+                        "tip": str(ep["tip"]),
+                    }
+                )
+            return out_rail
+
+        linear_eps: list[dict[str, object]] = []
         overlay_5y_svg, overlay_5y_log = render_overlay_chart_svg(
             overlay_5y_inputs,
             window_start=win_5y_start,
             window_end=briefing_date,
             multi_year=True,
             width=960,
-            height=280,
+            height=chart_height,
             value_mode="market_cap" if is_mcap_board else "pct_change",
             allow_log=False,
+            force_log=False,
+            timeline_events=timeline_ev_objs,
+            logo_rail_gutter=is_mcap_board,
+            out_endpoints=linear_eps if is_mcap_board else None,
             theme_name=theme_name,
         )
+
+        overlay_5y_log_svg = ""
+        logo_rail_linear: list[dict[str, Any]] = []
+        logo_rail_log: list[dict[str, Any]] = []
+        if is_mcap_board:
+            logo_rail_linear = _prepare_logo_rail(linear_eps)
+            log_eps: list[dict[str, object]] = []
+            overlay_5y_log_svg, _ = render_overlay_chart_svg(
+                overlay_5y_inputs,
+                window_start=win_5y_start,
+                window_end=briefing_date,
+                multi_year=True,
+                width=960,
+                height=chart_height,
+                value_mode="market_cap",
+                allow_log=True,
+                force_log=True,
+                timeline_events=timeline_ev_objs,
+                logo_rail_gutter=True,
+                out_endpoints=log_eps,
+                theme_name=theme_name,
+            )
+            logo_rail_log = _prepare_logo_rail(log_eps)
+
+        # Attach event zoom curves (e.g., OpenAI Voyager launch cumulative gain) directly onto member hover loupes
+        card_by_id = {c["id"]: c for c in cards}
+        for zw in group.zoom_windows:
+            if briefing_date < zw.event_date:
+                continue
+            for mid in zw.item_ids:
+                entry = loaded_by_id.get(mid)
+                card = card_by_id.get(mid)
+                if entry is None or card is None:
+                    continue
+                z_item, z_color, _, z_full_pts, _ = entry
+                if not z_full_pts:
+                    continue
+                pre_pts = [p for p in z_full_pts if p.date < zw.event_date]
+                base_pt = pre_pts[-1] if pre_pts else next((p for p in z_full_pts if p.date >= zw.event_date), None)
+                if base_pt is None or base_pt.value <= 0:
+                    continue
+                z_pts = [p for p in z_full_pts if p.date >= base_pt.date and p.value > 0]
+                if len(z_pts) < 2:
+                    continue
+                base_val = z_pts[0].value
+                pct_pts = [
+                    MetricSeriesPoint(date=p.date, value=((p.value / base_val) - 1.0) * 100.0)
+                    for p in z_pts
+                ]
+                ret_pct = pct_pts[-1].value
+                z_svg = render_compact_curve_svg(
+                    pct_pts,
+                    color=z_color,
+                    width=256,
+                    height=86,
+                    label=f"{z_item.name} {zw.title}",
+                    multi_year=False,
+                    window_start=pct_pts[0].date,
+                    window_end=briefing_date,
+                    show_price_axis=True,
+                    unit_suffix="%",
+                    show_zero_line=True,
+                    signed_pct=True,
+                    event_date=zw.event_date,
+                    theme_name=theme_name,
+                )
+                card["zoom_loupe"] = {
+                    "id": zw.id,
+                    "title": zw.title,
+                    "event_date": zw.event_date,
+                    "pct_fmt": _format_signed(ret_pct, is_pct=True),
+                    "delta_class": _delta_css_class(ret_pct, up_color=up_color),
+                    "svg": z_svg,
+                }
 
         market_sections.append(
             {
@@ -479,7 +619,12 @@ def build_view_context(
                 "note": group.note,
                 "cards": cards,
                 "legend_groups": legend_groups,
+                "hide_legend_bar": is_mcap_board,
+                "has_scale_toggle": is_mcap_board,
+                "logo_rail_linear": logo_rail_linear,
+                "logo_rail_log": logo_rail_log,
                 "overlay_5y_svg": overlay_5y_svg,
+                "overlay_5y_log_svg": overlay_5y_log_svg,
                 "overlay_5y_log": overlay_5y_log,
                 "scale_tag": "美元市值" if is_mcap_board else "",
                 "loupe_label": f"近{trend_days}日",

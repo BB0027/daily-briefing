@@ -54,12 +54,32 @@ class MarketItemConfig:
 
 
 @dataclass(slots=True)
+class TimelineEventConfig:
+    date: str
+    label: str
+    description: str = ""
+    highlight: bool = False
+
+
+@dataclass(slots=True)
+class ZoomWindowConfig:
+    id: str
+    title: str
+    event_date: str
+    event_label: str = ""
+    subtitle: str = ""
+    item_ids: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class MarketGroupConfig:
     id: str
     name: str
     description: str = ""
     note: str = ""
     items: list[MarketItemConfig] = field(default_factory=list)
+    timeline_events: list[TimelineEventConfig] = field(default_factory=list)
+    zoom_windows: list[ZoomWindowConfig] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -213,6 +233,26 @@ def load_config(
             )
             for item in g.get("items", [])
         ]
+        timeline_events = [
+            TimelineEventConfig(
+                date=str(ev["date"]),
+                label=str(ev["label"]),
+                description=str(ev.get("description", "")),
+                highlight=bool(ev.get("highlight", False)),
+            )
+            for ev in g.get("timeline_events", [])
+        ]
+        zoom_windows = [
+            ZoomWindowConfig(
+                id=str(zw["id"]),
+                title=str(zw["title"]),
+                event_date=str(zw["event_date"]),
+                event_label=str(zw.get("event_label", "")),
+                subtitle=str(zw.get("subtitle", "")),
+                item_ids=[str(x) for x in zw.get("item_ids", [])],
+            )
+            for zw in g.get("zoom_windows", [])
+        ]
         market_groups.append(
             MarketGroupConfig(
                 id=g["id"],
@@ -220,6 +260,8 @@ def load_config(
                 description=g.get("description", ""),
                 note=g.get("note", ""),
                 items=items,
+                timeline_events=timeline_events,
+                zoom_windows=zoom_windows,
             )
         )
 

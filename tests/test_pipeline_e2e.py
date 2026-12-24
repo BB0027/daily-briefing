@@ -52,6 +52,20 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
         store.upsert_metric_value(metric_id="nvda", date="2026-12-24", value=154.0)
 
         store.upsert_metric_meta(
+            metric_id="shop",
+            name="Shopify",
+            group_id="stocks",
+            group_name="核心个股",
+            symbol="SHOP",
+            market_tag="美股",
+            currency="USD",
+            market_cap_usd=230_000_000_000.0,
+        )
+        store.upsert_metric_value(metric_id="shop", date="2026-12-18", value=160.0)
+        store.upsert_metric_value(metric_id="shop", date="2026-12-21", value=168.0)
+        store.upsert_metric_value(metric_id="shop", date="2026-12-24", value=176.0)
+
+        store.upsert_metric_meta(
             metric_id="macro_cn10y",
             name="10Y 国债",
             group_id="macro_rates",
@@ -97,10 +111,10 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
         )
         store.record_briefing_day(
             date="2026-12-24",
-            metrics_count=4,
+            metrics_count=5,
             new_personnel_count=1,
-            ok_sources=4,
-            total_sources=4,
+            ok_sources=5,
+            total_sources=5,
             ai_enabled=False,
         )
 
@@ -131,7 +145,6 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "readout-sub" in index_html
     assert "跑赢标普" in index_html
     assert "总市值格局" not in index_html
-    assert ">对数<" not in index_html
     assert "3.42 万亿" in index_html
     assert "股价 154.00 USD" in index_html
     assert "核心指数" in index_html
@@ -140,13 +153,23 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     indices_section = index_html.split('id="group-indices"')[1].split('id="group-stocks"')[0]
     assert "跑赢标普" not in indices_section
     assert "跑输标普" not in indices_section
+    assert ">对数<" not in indices_section
     assert "累计 +5.00%" in indices_section
     assert indices_section.index("hero-stage") < indices_section.index("legend-bar")
-    # Core stocks plot linear USD market cap anchored at 0
+    # Core stocks: linear/log toggle, strict-height borderless logo rail, milestones, and twin-pane Voyager hover loupe
     stocks_section = index_html.split('id="group-stocks"')[1].split('id="group-macro_rates"')[0]
     assert "美元市值" in stocks_section
+    assert 'id="scale-log-stocks"' in stocks_section
+    assert "hero-view-linear" in stocks_section
+    assert "hero-view-log" in stocks_section
     assert ">0<" in stocks_section
     assert "万亿<" in stocks_section
+    assert 'class="rail-logo"' in stocks_section
+    assert 'class="legend-bar"' not in stocks_section
+    assert ">Voyager 计划<" in stocks_section
+    assert 'class="loupe-card has-zoom" data-series="shop"' in stocks_section
+    assert "Voyager 计划以来" in stocks_section
+    assert "+10.00%" in stocks_section
     assert "宏观 · 货币利率" in index_html
     assert "宏观 · 信用与财政" in index_html
     assert "宏观 · 实体与物价" in index_html
