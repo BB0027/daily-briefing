@@ -61,12 +61,19 @@ class OpenAICompatClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if self.config.reasoning_effort:
+            payload["reasoning_effort"] = self.config.reasoning_effort
 
         with httpx.Client(timeout=self.config.timeout_seconds) as client:
             resp = client.post(url, headers=headers, json=payload)
-            if resp.status_code == 400 and "response_format" in resp.text:
-                # Some compatible endpoints reject response_format; retry cleanly without it
-                payload.pop("response_format", None)
+            if resp.status_code == 400 and (
+                "response_format" in resp.text or "reasoning_effort" in resp.text
+            ):
+                # Some compatible endpoints reject optional parameters; retry cleanly without them
+                if "response_format" in resp.text:
+                    payload.pop("response_format", None)
+                if "reasoning_effort" in resp.text:
+                    payload.pop("reasoning_effort", None)
                 resp = client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             body = resp.json()

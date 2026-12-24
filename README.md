@@ -57,7 +57,7 @@ cp .env.example .env
 3. （可选）在 `Settings -> Secrets and variables -> Actions` 中添加以下 Secrets 以启用 AI 结构化抽取：
    - `AI_API_KEY`：你的大模型 API Key
    - `AI_BASE_URL`：例如 `https://api.deepseek.com/v1`（不填默认 DeepSeek）
-   - `AI_MODEL`：例如 `deepseek-chat`
+   - `AI_MODEL`：例如 `deepseek-flash`（对应 DeepSeek-V4.1-Flash）
 4. 定时任务默认每天 **北京时间 07:20**（UTC `23:20`）自动运行，也可在 `Actions -> Daily Briefing Build & Deploy` 中点击 **Run workflow** 手动触发。
 
 ---

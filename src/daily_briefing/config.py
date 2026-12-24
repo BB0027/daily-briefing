@@ -24,10 +24,11 @@ class SiteConfig:
 class AIConfig:
     base_url: str = "https://api.deepseek.com/v1"
     api_key: str = ""
-    model: str = "deepseek-chat"
+    model: str = "deepseek-flash"
     timeout_seconds: int = 45
     max_articles_per_source: int = 8
     temperature: float = 0.1
+    reasoning_effort: str | None = None
 
     @property
     def enabled(self) -> bool:
@@ -158,6 +159,7 @@ def load_config(
             ai_raw.get("max_articles_per_source", AIConfig.max_articles_per_source)
         ),
         temperature=float(ai_raw.get("temperature", AIConfig.temperature)),
+        reasoning_effort=os.getenv("AI_REASONING_EFFORT") or ai_raw.get("reasoning_effort"),
     )
 
     market_groups: list[MarketGroupConfig] = []

@@ -17,12 +17,13 @@ paths:
   templates_dir: "templates"
 
 ai:
-  # Unified OpenAI-compatible protocol (DeepSeek / Qwen / OpenAI / Gemini OpenAI-compat / OpenRouter)
+  # Unified OpenAI-compatible protocol (DeepSeek V4.1 Flash / Qwen / OpenAI / Gemini / OpenRouter)
   base_url_env: "AI_BASE_URL"
   api_key_env: "AI_API_KEY"
   model_env: "AI_MODEL"
   default_base_url: "https://api.deepseek.com/v1"
-  default_model: "deepseek-chat"
+  default_model: "deepseek-flash"
+  reasoning_effort: "none"
   timeout_seconds: 45
   max_articles_per_source: 8
   temperature: 0.1
