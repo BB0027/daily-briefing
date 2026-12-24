@@ -189,6 +189,8 @@ def fetch_personnel_articles(
     source: PersonnelSourceConfig,
     *,
     browser: PlaywrightBrowserManager | None = None,
+    min_published_date: str | None = None,
+    skip_detail_urls: set[str] | None = None,
 ) -> tuple[list[RawArticle], WebPageResult]:
     """Fetch candidate personnel-change articles from a configured portal."""
     list_res = fetch_page(
@@ -202,15 +204,40 @@ def fetch_personnel_articles(
     if not list_res.ok:
         return [], list_res
 
+    selector = source.link_selector or "a"
     soup = BeautifulSoup(list_res.html, "lxml")
+    matched_anchors = soup.select(selector)
+    # Guard against transient rate-limit / WAF stub pages (e.g., ccdi.gov.cn ~1.8KB stub)
+    if not matched_anchors and selector != "a" and source.fetcher == "web":
+        time.sleep(1.2)
+        retry_res = fetch_page(
+            source.url,
+            fetcher="web",
+            fallback_playwright=source.fallback_playwright,
+            browser=browser,
+            wait_selector=source.wait_selector,
+            encoding=source.encoding,
+        )
+        if retry_res.ok:
+            list_res = retry_res
+            soup = BeautifulSoup(list_res.html, "lxml")
+            matched_anchors = soup.select(selector)
+        if not matched_anchors and source.fallback_playwright and browser is not None:
+            pw_res = browser.fetch(source.url, wait_selector=source.wait_selector or selector)
+            if pw_res.ok:
+                pw_res.fetcher_used = "playwright (fallback)"
+                list_res = pw_res
+                soup = BeautifulSoup(list_res.html, "lxml")
+                matched_anchors = soup.select(selector)
+
     candidates: list[RawArticle] = []
     seen_urls: set[str] = set()
 
-    for anchor in soup.select(source.link_selector or "a"):
+    for anchor in matched_anchors:
         href = (anchor.get("href") or "").strip()
         raw_title = (anchor.get("title") or anchor.get_text(" ", strip=True) or "").strip()
         title = _normalize_title(raw_title)
-        if len(title) < 6 or len(title) > 140:
+        if len(title) < 5 or len(title) > 140:
             continue
 
         full_url = urljoin(list_res.url or source.url, href)
@@ -234,6 +261,8 @@ def fetch_personnel_articles(
 
         seen_urls.add(full_url)
         pub_date = extract_date_hint(parent_text, raw_title, full_url)
+        if min_published_date and pub_date and pub_date < min_published_date:
+            continue
         candidates.append(
             RawArticle(
                 source_id=source.id,
@@ -251,7 +280,10 @@ def fetch_personnel_articles(
             break
 
     if source.fetch_detail and candidates:
+        skip_set = skip_detail_urls or set()
         for art in candidates:
+            if art.url in skip_set:
+                continue
             detail_res = fetch_page(
                 art.url,
                 fetcher="web" if source.fetcher == "web" else "playwright",

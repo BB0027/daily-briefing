@@ -607,6 +607,26 @@ class BriefingStorage:
                     )
         return is_new
 
+    def get_ai_extracted_urls(self, scope: str) -> set[str]:
+        rows = self.conn.execute(
+            "SELECT DISTINCT url FROM personnel_events WHERE scope = ? AND extracted_by = 'ai'",
+            (scope,),
+        ).fetchall()
+        return {str(r["url"]) for r in rows if r["url"]}
+
+    def touch_personnel_url(self, scope: str, url: str, *, seen_date: str) -> int:
+        """Update last_seen_date for already-extracted URL and return threshold-meeting row count."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE personnel_events SET last_seen_date = ? WHERE scope = ? AND url = ?",
+                (seen_date, scope, url),
+            )
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM personnel_events WHERE scope = ? AND url = ? AND meets_threshold = 1",
+            (scope, url),
+        ).fetchone()
+        return int(row[0]) if row else 0
+
     def get_personnel_events(
         self,
         *,
@@ -623,16 +643,16 @@ class BriefingStorage:
             f"""
             SELECT * FROM personnel_events
             WHERE scope = ?
-              AND first_seen_date <= ?
-              AND (last_seen_date >= ? OR COALESCE(published_date, first_seen_date) >= ?)
+              AND COALESCE(published_date, first_seen_date) >= ?
+              AND COALESCE(published_date, first_seen_date) <= ?
               {threshold_clause}
             ORDER BY
-              CASE WHEN first_seen_date = ? THEN 0 ELSE 1 END,
               COALESCE(published_date, first_seen_date) DESC,
+              CASE WHEN extracted_by = 'ai' THEN 0 ELSE 1 END,
               first_seen_date DESC
             LIMIT ?
             """,
-            (scope, as_of_date, since_date, since_date, as_of_date, limit),
+            (scope, since_date, as_of_date, limit),
         ).fetchall()
         results: list[dict[str, Any]] = []
         for r in rows:

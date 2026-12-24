@@ -11,7 +11,7 @@ site:
   theme: "swiss"
   trend_days: 30
   long_trend_years: 1
-  personnel_lookback_days: 14
+  personnel_lookback_days: 35
   archive_limit: 90
 
 paths:
@@ -28,7 +28,7 @@ ai:
   default_model: "deepseek-flash"
   reasoning_effort: "none"
   timeout_seconds: 45
-  max_articles_per_source: 8
+  max_articles_per_source: 14
   temperature: 0.1
 
 # ---------------------------------------------------------------------------
@@ -550,14 +550,14 @@ custom_metrics: []
 # ---------------------------------------------------------------------------
 personnel_scopes:
   national_vice_ministerial:
-    title: "全国任免（副部级及以上）"
+    title: "全国人事变动（副部级及以上）"
     description: ""
   hunan_local:
     title: "湖南 / 长沙 / 浏阳"
     description: ""
 
 personnel_sources:
-  # --- 全国副部级及以上（直至正国级最高级别） ---
+  # --- 全国副部级及以上（含任免、职务调整、反腐审查、双开处分与高层讣告） ---
   - id: "ce_sbj"
     name: "中国经济网 · 省部级任免"
     scope: "national_vice_ministerial"
@@ -566,12 +566,12 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任", "免", "当选", "选举", "决定任免", "表决通过", "辞去", "兼任", "调任", "出任", "补选", "公示", "省长", "书记", "部长", "常委", "主任", "院长", "检察长", "主席", "总理", "副总理", "国务委员", "委员长", "市长"]
+    include_keywords: ["任", "免", "当选", "选举", "决定任免", "表决通过", "辞去", "兼任", "调任", "出任", "补选", "公示", "职务调整", "不再担任", "审查调查", "双开", "开除党籍", "开除公职", "撤职", "罢免", "逝世", "病逝", "省长", "书记", "部长", "常委", "主任", "院长", "检察长", "主席", "总理", "副总理", "国务委员", "委员长", "市长"]
     exclude_keywords: ["更多", "首页", "人物库", "地方党政", "中直机构", "部委人物", "返回", "专题"]
     min_rank: "副部级"
     fetch_detail: true
     ai_mode: "ai_personnel"
-    max_items: 10
+    max_items: 15
     enabled: true
 
   - id: "ce_zyrm"
@@ -582,12 +582,12 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["国务院任免", "决定任免", "表决通过", "任", "免", "出任", "兼任", "当选", "选举", "部长", "局长", "主任", "书记", "主席", "副主席", "总理", "副总理", "国务委员", "委员长", "副委员长", "院长", "检察长"]
+    include_keywords: ["国务院任免", "决定任免", "表决通过", "职务调整", "不再担任", "审查调查", "双开", "开除党籍", "开除公职", "逝世", "病逝", "任", "免", "出任", "兼任", "当选", "选举", "部长", "局长", "主任", "书记", "主席", "副主席", "总理", "副总理", "国务委员", "委员长", "副委员长", "院长", "检察长"]
     exclude_keywords: ["更多", "首页", "人物库", "返回", "下一", "上一"]
     min_rank: "副部级"
     fetch_detail: true
     ai_mode: "ai_personnel"
-    max_items: 8
+    max_items: 12
     enabled: true
 
   - id: "people_rs"
@@ -597,16 +597,80 @@ personnel_sources:
     url: "http://renshi.people.com.cn/GB/64096/"
     fetcher: "web"
     fallback_playwright: true
-    link_selector: "a"
-    include_keywords: ["任", "免", "当选", "选举", "决定任免", "表决通过", "公示", "调任", "出任", "总理", "国务委员", "委员长", "主席", "省", "部", "委", "市"]
-    exclude_keywords: ["更多", "首页", "组织人事", "党建", "廉政", "返回"]
+    link_selector: "div.fl ul li a"
+    include_keywords: ["任", "免", "当选", "选举", "决定任免", "表决通过", "公示", "调任", "出任", "职务调整", "不再担任", "审查调查", "双开", "开除党籍", "开除公职", "逝世", "病逝", "总理", "国务委员", "委员长", "主席", "省", "部", "委", "市"]
+    exclude_keywords: ["更多", "首页", "组织人事", "党建", "廉政", "返回", "纪念堂", "数据库"]
     min_rank: "副部级"
     fetch_detail: true
     ai_mode: "ai_personnel"
-    max_items: 8
+    max_items: 15
     enabled: true
 
-  # --- 湖南处级及以上（省级 + 长沙市 + 浏阳市） ---
+  - id: "ccdi_zggb_sc"
+    name: "中纪委 · 中管干部审查调查"
+    scope: "national_vice_ministerial"
+    scope_label: "中管干部审查调查"
+    url: "https://www.ccdi.gov.cn/scdcn/zggb/zjsc/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "ul.list_news_dl2 a"
+    include_keywords: ["审查", "调查", "违纪", "违法", "被查", "落马"]
+    exclude_keywords: ["八项规定", "典型问题", "通报"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 20
+    enabled: true
+
+  - id: "ccdi_zggb_cf"
+    name: "中纪委 · 中管干部党纪政务处分"
+    scope: "national_vice_ministerial"
+    scope_label: "中管干部处分"
+    url: "https://www.ccdi.gov.cn/scdcn/zggb/djcf/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "ul.list_news_dl2 a"
+    include_keywords: ["开除党籍", "开除公职", "双开", "撤职", "降级", "处分", "违纪", "违法", "军籍"]
+    exclude_keywords: ["八项规定", "典型问题", "通报"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 20
+    enabled: true
+
+  - id: "people_fanfu"
+    name: "人民网 · 反腐倡廉（中管备份）"
+    scope: "national_vice_ministerial"
+    scope_label: "反腐备份"
+    url: "http://fanfu.people.com.cn/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "a"
+    include_keywords: ["审查调查", "开除党籍", "开除公职", "双开", "严重违纪违法"]
+    exclude_keywords: ["八项规定", "典型问题", "通报", "更多", "首页", "专栏"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 12
+    enabled: true
+
+  - id: "cpc_obituary"
+    name: "中国共产党新闻网 · 高层讣告"
+    scope: "national_vice_ministerial"
+    scope_label: "高层讣告"
+    url: "https://cpc.people.com.cn/GB/64093/87393/index.html"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "div.fl ul li a"
+    include_keywords: ["逝世", "病逝", "去世", "讣告"]
+    exclude_keywords: ["更多", "首页", "返回"]
+    min_rank: "副部级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 12
+    enabled: true
+
+  # --- 湖南处级及以上（省级 + 长沙市 + 浏阳市，含任免、审查调查与双开处分） ---
   - id: "hunan_gov_rsrm"
     name: "湖南省政府 · 人事任免"
     scope: "hunan_local"
@@ -615,7 +679,7 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任免", "任前公示", "公示", "任", "免", "当选", "辞去", "通知"]
+    include_keywords: ["任免", "任前公示", "公示", "任", "免", "当选", "辞去", "职务调整", "通知"]
     exclude_keywords: ["考录", "招聘", "公开遴选", "笔试", "面试", "成绩", "补贴", "无更新"]
     min_rank: "处级"
     fetch_detail: true
@@ -631,7 +695,7 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任免", "任前公示", "公示", "干部", "任命", "调任"]
+    include_keywords: ["任免", "任前公示", "公示", "干部", "任命", "调任", "职务调整"]
     exclude_keywords: ["考录", "招聘", "录用", "遴选", "选调", "培训", "竞赛", "国务院任免", "驻外大使"]
     min_rank: "处级"
     fetch_detail: true
@@ -647,12 +711,44 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任", "免", "公示", "当选", "人事", "干部", "任命", "调任"]
+    include_keywords: ["任", "免", "公示", "当选", "人事", "干部", "任命", "调任", "职务调整", "审查调查", "双开", "开除党籍", "逝世"]
     exclude_keywords: ["招聘", "录用", "考录", "笔试", "面试", "国务院任免"]
     min_rank: "处级"
     fetch_detail: true
     ai_mode: "ai_personnel"
     max_items: 10
+    enabled: true
+
+  - id: "sxfj_zjsc"
+    name: "三湘风纪 · 湖南执纪审查"
+    scope: "hunan_local"
+    scope_label: "湖南执纪审查"
+    url: "https://www.sxfj.gov.cn/shen_cha_diao_cha/zhi_ji_shen_cha/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "div.catalog-block ul li a"
+    include_keywords: ["审查", "调查", "违纪", "违法", "被查", "开除", "双开"]
+    exclude_keywords: ["八项规定", "典型问题", "通报", "警示"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 15
+    enabled: true
+
+  - id: "sxfj_djcf"
+    name: "三湘风纪 · 湖南党纪政务处分"
+    scope: "hunan_local"
+    scope_label: "湖南双开处分"
+    url: "https://www.sxfj.gov.cn/shen_cha_diao_cha/dang_ji_zheng_wu_chu_fen/"
+    fetcher: "web"
+    fallback_playwright: true
+    link_selector: "div.catalog-block ul li a"
+    include_keywords: ["双开", "开除党籍", "开除公职", "撤职", "降级", "违纪", "违法", "处分"]
+    exclude_keywords: ["八项规定", "典型问题", "通报"]
+    min_rank: "处级"
+    fetch_detail: true
+    ai_mode: "ai_personnel"
+    max_items: 12
     enabled: true
 
   - id: "ce_local_hunan"
@@ -664,7 +760,7 @@ personnel_sources:
     fallback_playwright: true
     link_selector: "a"
     region_keywords: ["湖南", "长沙", "浏阳", "株洲", "湘潭", "衡阳", "邵阳", "岳阳", "常德", "张家界", "益阳", "郴州", "永州", "怀化", "娄底", "湘西"]
-    include_keywords: ["任", "免", "当选", "公示", "辞去"]
+    include_keywords: ["任", "免", "当选", "公示", "辞去", "职务调整", "审查调查", "双开", "开除党籍", "逝世"]
     exclude_keywords: ["更多", "首页", "人物库"]
     min_rank: "处级"
     fetch_detail: true
@@ -680,7 +776,7 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任前公示", "人事任免", "职务任免", "拟任", "决定任命", "免去", "市委管理干部", "市人大常委会任免"]
+    include_keywords: ["任前公示", "人事任免", "职务任免", "拟任", "决定任命", "免去", "市委管理干部", "市人大常委会任免", "审查调查", "双开", "开除党籍"]
     exclude_keywords: ["招聘", "公开招聘", "考录", "录用", "志愿", "演出", "事故"]
     min_rank: "处级"
     fetch_detail: true
@@ -696,7 +792,7 @@ personnel_sources:
     fetcher: "web"
     fallback_playwright: true
     link_selector: "a"
-    include_keywords: ["任前公示", "人事任免", "职务任免", "拟任", "决定任命", "免去", "市委管理干部"]
+    include_keywords: ["任前公示", "人事任免", "职务任免", "拟任", "决定任命", "免去", "市委管理干部", "审查调查", "双开"]
     exclude_keywords: ["招聘", "录用", "文旅", "美食", "天气", "事故"]
     min_rank: "处级"
     fetch_detail: true

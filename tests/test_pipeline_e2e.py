@@ -109,10 +109,50 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
             ),
             seen_date="2026-12-24",
         )
+        store.upsert_personnel_event(
+            PersonnelRecord(
+                scope="national_vice_ministerial",
+                scope_label="中管干部审查调查",
+                sub_region="中央/部委",
+                published_date="2026-12-02",
+                person_name="沈晓明",
+                organization="全国人大",
+                title_change="十四届全国人大社会建设委员会副主任委员，接受纪律审查和监察调查",
+                rank_level="正部级",
+                meets_threshold=True,
+                headline="十四届全国人大社会建设委员会副主任委员沈晓明接受中央纪委国家监委纪律审查和监察调查",
+                summary="沈晓明涉嫌严重违纪违法，目前正接受中央纪委国家监委纪律审查和监察调查。",
+                source_id="ccdi_zggb_sc",
+                source_name="中纪委 · 中管干部审查调查",
+                url="https://www.ccdi.gov.cn/scdcn/zggb/zjsc/202612/t20261202_525675.html",
+                extracted_by="ai",
+            ),
+            seen_date="2026-12-24",
+        )
+        store.upsert_personnel_event(
+            PersonnelRecord(
+                scope="national_vice_ministerial",
+                scope_label="人民网人事",
+                sub_region="上海",
+                published_date="2026-12-08",
+                person_name="张国清",
+                organization="上海市",
+                title_change="兼任上海市委委员、常委、书记",
+                rank_level="副部级",
+                meets_threshold=True,
+                headline="上海市委主要负责同志职务调整",
+                summary="中共中央决定：张国清同志兼任上海市委委员、常委、书记。",
+                source_id="people_rs",
+                source_name="人民网 · 人事任免",
+                url="http://cpc.people.com.cn/n1/2026/1208/c64094-40847467.html",
+                extracted_by="ai",
+            ),
+            seen_date="2026-12-24",
+        )
         store.record_briefing_day(
             date="2026-12-24",
             metrics_count=5,
-            new_personnel_count=1,
+            new_personnel_count=3,
             ok_sources=5,
             total_sources=5,
             ai_enabled=False,
@@ -135,11 +175,17 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "<script" not in archive_day_html.lower()
     assert "<script" not in archive_idx_html.lower()
 
-    # Contains inline SVG overlay curves, dynamic readout switch CSS, RS, macro boards, rank badges
+    # Contains inline SVG overlay curves, dynamic readout switch CSS, RS, macro boards, rank & kind badges
     assert "<svg" in index_html
     assert "英伟达" in index_html
     assert "测试干部" in index_html
+    assert "沈晓明" in index_html
+    assert "张国清" in index_html
     assert "badge-rank" in index_html
+    assert "badge-kind kind-probe" in index_html
+    assert ">审查调查<" in index_html
+    assert ">副国级<" in index_html
+    assert ">正部级<" in index_html
     assert "副部级" in index_html
     assert "readout-stage" in index_html
     assert "readout-sub" in index_html
@@ -150,11 +196,13 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert ">指数<" in index_html
     assert "核心个股" in index_html
     assert 'id="group-sector_indices"' not in index_html
-    # Unified 指数 board combines broad market indices, gold, and equal-weight sector indices with right-edge text rail
+    # Unified 指数 board combines broad market indices, gold, and equal-weight sector indices with linear/log toggle & right-edge text rail
     indices_section = index_html.split('id="group-indices"')[1].split('id="group-stocks"')[0]
     assert "跑赢标普" not in indices_section
     assert "跑输标普" not in indices_section
-    assert ">对数<" not in indices_section
+    assert 'id="scale-log-indices"' in indices_section
+    assert "hero-view-linear" in indices_section
+    assert "hero-view-log" in indices_section
     assert "累计 +5.00%" in indices_section
     assert 'id="tab-indices-all"' in indices_section
     assert 'id="tab-indices-broad"' in indices_section

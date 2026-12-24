@@ -848,6 +848,19 @@
     .rank-hall { background: #ecfdf5; color: #0f766e; }
     .rank-div  { background: var(--flat-bg); color: var(--flat); }
 
+    .badge-kind {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1.5px 6px;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+      flex-shrink: 0;
+      border: 1px solid transparent;
+    }
+    .kind-discipline { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+    .kind-probe      { background: #fff7ed; color: #c2410c; border-color: #fed7aa; }
+    .kind-obituary   { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+
     .personnel-headline {
       font-size: 15px;
       font-weight: 600;
@@ -1105,7 +1118,7 @@
               <span class="curve-label">{{ site.long_trend_years }}年</span>
               {% if sec.tabs %}
                 <span class="curve-scale-sep">·</span>
-                <div class="group-tabs" role="tablist" aria-label="个股分组切换">
+                <div class="group-tabs" role="tablist" aria-label="{{ sec.name }}分组切换">
                   {% for tab in sec.tabs %}
                     <label class="group-tab-label" for="tab-{{ sec.id }}-{{ tab.id }}">{{ tab.name }}</label>
                   {% endfor %}
@@ -1173,6 +1186,15 @@
                   </span>
                   {% endfor %}
                 </div>
+                {% elif tab.text_rail_log %}
+                <div class="text-rail">
+                  {% for item in tab.text_rail_log %}
+                  <span class="rail-text" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; z-index: {{ item.z_base }};">
+                    <span class="rail-text-dot" style="background: {{ item.color }};"></span>
+                    <span>{{ item.name }}</span>
+                  </span>
+                  {% endfor %}
+                </div>
                 {% endif %}
               </div>
               {% endif %}
@@ -1221,6 +1243,15 @@
                     {% if item.is_zoom_member %}
                       <span class="rail-voyager-dot" aria-hidden="true"></span>
                     {% endif %}
+                  </span>
+                  {% endfor %}
+                </div>
+                {% elif sec.text_rail_log %}
+                <div class="text-rail">
+                  {% for item in sec.text_rail_log %}
+                  <span class="rail-text" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; z-index: {{ item.z_base }};">
+                    <span class="rail-text-dot" style="background: {{ item.color }};"></span>
+                    <span>{{ item.name }}</span>
                   </span>
                   {% endfor %}
                 </div>
@@ -1301,6 +1332,9 @@
         <article class="personnel-item">
           <div class="personnel-row">
             <span class="badge-rank {{ ev.rank_class }}">{{ ev.rank_label }}</span>
+            {% if ev.kind_label %}
+              <span class="badge-kind {{ ev.kind_class }}">{{ ev.kind_label }}</span>
+            {% endif %}
             <a class="personnel-headline" href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
               {% if ev.person_name and ev.person_name != '详见公告' %}
                 {{ ev.person_name }}：{{ ev.title_change }}
@@ -1316,17 +1350,20 @@
         {% endfor %}
       </div>
       {% else %}
-      <div class="empty-state">今日暂无新任免</div>
+      <div class="empty-state">今日暂无新变动</div>
       {% endif %}
 
       {% if psec.earlier_events %}
       <details class="earlier-details">
-        <summary class="earlier-summary">往期任免（{{ psec.earlier_count }}）</summary>
+        <summary class="earlier-summary">往期变动（{{ psec.earlier_count }}）</summary>
         <ul class="earlier-compact-list">
           {% for ev in psec.earlier_events %}
           <li class="earlier-row">
             <span class="earlier-date">{{ (ev.published_date or ev.first_seen_date)[5:] }}</span>
             <span class="badge-rank {{ ev.rank_class }}">{{ ev.rank_label }}</span>
+            {% if ev.kind_label %}
+              <span class="badge-kind {{ ev.kind_class }}">{{ ev.kind_label }}</span>
+            {% endif %}
             <a class="earlier-title" href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
               {% if ev.person_name and ev.person_name != '详见公告' %}
                 {{ ev.person_name }}：{{ ev.title_change }}

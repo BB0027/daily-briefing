@@ -1052,7 +1052,23 @@ def render_overlay_chart_svg(
             include_zero=show_zero_line,
         )
     elif use_log:
-        candidate_pcts = [-75.0, -50.0, 0.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 3000.0]
+        candidate_pcts = [
+            -75.0,
+            -50.0,
+            -25.0,
+            -10.0,
+            0.0,
+            10.0,
+            25.0,
+            50.0,
+            100.0,
+            200.0,
+            300.0,
+            500.0,
+            1000.0,
+            2000.0,
+            3000.0,
+        ]
         in_range = [p for p in candidate_pcts if ymin <= to_y_space(1.0 + p / 100.0) <= ymax]
     else:
         in_range = _pick_linear_pct_ticks(ymin, ymax)
@@ -1062,6 +1078,15 @@ def render_overlay_chart_svg(
     if is_mcap and use_log:
         round_anchors = {0.01, 0.1, 1.0, 5.0}
         prioritized = sorted(in_range, key=lambda v: (0 if v in round_anchors else 1, -v))
+    elif (not is_abs) and use_log:
+        major_pct_anchors = {0.0, -50.0, -25.0, 50.0, 100.0, 200.0, 500.0, 1000.0}
+        prioritized = sorted(
+            in_range,
+            key=lambda v: (
+                0 if abs(v) < 1e-6 else (1 if v in major_pct_anchors else 2),
+                -abs(v),
+            ),
+        )
     else:
         prioritized = sorted(
             in_range,

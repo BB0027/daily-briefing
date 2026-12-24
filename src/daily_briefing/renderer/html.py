@@ -6,7 +6,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from ..ai.processors import normalize_rank_label
+from ..ai.processors import classify_personnel_event_kind, normalize_rank_label
 from ..charts.logos import load_logo_data_uri
 from ..charts.svg import (
     DEFAULT_SERIES_PALETTE,
@@ -641,6 +641,8 @@ def build_view_context(
         logo_rail_linear: list[dict[str, Any]] = []
         logo_rail_log: list[dict[str, Any]] = []
         text_rail: list[dict[str, Any]] = []
+        text_rail_log: list[dict[str, Any]] = []
+        supports_scale_toggle = is_mcap_board or (group.id == "indices")
         if is_mcap_board:
             logo_rail_linear = _prepare_logo_rail(linear_eps)
             log_eps: list[dict[str, object]] = []
@@ -662,6 +664,24 @@ def build_view_context(
             logo_rail_log = _prepare_logo_rail(log_eps)
         else:
             text_rail = _prepare_text_rail(linear_eps)
+            if group.id == "indices":
+                idx_log_eps: list[dict[str, object]] = []
+                overlay_5y_log_svg, _ = render_overlay_chart_svg(
+                    overlay_5y_inputs,
+                    window_start=win_5y_start,
+                    window_end=briefing_date,
+                    multi_year=True,
+                    width=960,
+                    height=chart_height,
+                    value_mode="pct_change",
+                    allow_log=True,
+                    force_log=True,
+                    timeline_events=timeline_ev_objs,
+                    right_rail_gutter=TEXT_RAIL_GUTTER,
+                    out_endpoints=idx_log_eps,
+                    theme_name=theme_name,
+                )
+                text_rail_log = _prepare_text_rail(idx_log_eps)
 
         # Attach event zoom curves (e.g., OpenAI Voyager launch cumulative gain) directly onto member hover loupes
         card_by_id = {c["id"]: c for c in cards}
@@ -838,6 +858,7 @@ def build_view_context(
                 sector_cards.append(sec_card)
 
             if sector_cards:
+                sector_height = 304 if sector_timeline else 280
                 sector_eps: list[dict[str, object]] = []
                 sector_svg, _ = render_overlay_chart_svg(
                     sector_overlays,
@@ -845,7 +866,7 @@ def build_view_context(
                     window_end=briefing_date,
                     multi_year=True,
                     width=960,
-                    height=304 if sector_timeline else 280,
+                    height=sector_height,
                     value_mode="pct_change",
                     allow_log=False,
                     force_log=False,
@@ -855,6 +876,23 @@ def build_view_context(
                     theme_name=theme_name,
                 )
                 sector_text_rail = _prepare_text_rail(sector_eps)
+                sector_log_eps: list[dict[str, object]] = []
+                sector_log_svg, _ = render_overlay_chart_svg(
+                    sector_overlays,
+                    window_start=win_5y_start,
+                    window_end=briefing_date,
+                    multi_year=True,
+                    width=960,
+                    height=sector_height,
+                    value_mode="pct_change",
+                    allow_log=True,
+                    force_log=True,
+                    timeline_events=sector_timeline,
+                    right_rail_gutter=TEXT_RAIL_GUTTER,
+                    out_endpoints=sector_log_eps,
+                    theme_name=theme_name,
+                )
+                sector_text_rail_log = _prepare_text_rail(sector_log_eps)
                 idx_sec = next((s for s in market_sections if s["id"] == "indices"), None)
                 if idx_sec is not None:
                     broad_overlays = section_overlays_by_id.get("indices", [])
@@ -866,7 +904,7 @@ def build_view_context(
                         window_end=briefing_date,
                         multi_year=True,
                         width=960,
-                        height=304 if sector_timeline else 280,
+                        height=sector_height,
                         value_mode="pct_change",
                         allow_log=False,
                         force_log=False,
@@ -876,6 +914,23 @@ def build_view_context(
                         theme_name=theme_name,
                     )
                     combined_text_rail = _prepare_text_rail(combined_eps)
+                    combined_log_eps: list[dict[str, object]] = []
+                    combined_log_svg, _ = render_overlay_chart_svg(
+                        combined_overlays,
+                        window_start=win_5y_start,
+                        window_end=briefing_date,
+                        multi_year=True,
+                        width=960,
+                        height=sector_height,
+                        value_mode="pct_change",
+                        allow_log=True,
+                        force_log=True,
+                        timeline_events=sector_timeline,
+                        right_rail_gutter=TEXT_RAIL_GUTTER,
+                        out_endpoints=combined_log_eps,
+                        theme_name=theme_name,
+                    )
+                    combined_text_rail_log = _prepare_text_rail(combined_log_eps)
                     broad_default = (
                         broad_overlays[0].series_id
                         if broad_overlays
@@ -884,40 +939,46 @@ def build_view_context(
                     for sc in sector_cards:
                         sc["is_default"] = False
                     idx_sec["cards"].extend(sector_cards)
+                    idx_sec["has_scale_toggle"] = True
                     idx_sec["tabs"] = [
                         {
                             "id": "all",
                             "name": "全部",
                             "default_series_id": broad_default,
                             "linear_svg": combined_svg,
-                            "log_svg": "",
+                            "log_svg": combined_log_svg,
                             "logo_rail_linear": [],
                             "logo_rail_log": [],
                             "text_rail": combined_text_rail,
+                            "text_rail_log": combined_text_rail_log,
                         },
                         {
                             "id": "broad",
                             "name": "大盘",
                             "default_series_id": broad_default,
                             "linear_svg": idx_sec["overlay_5y_svg"],
-                            "log_svg": "",
+                            "log_svg": idx_sec["overlay_5y_log_svg"],
                             "logo_rail_linear": [],
                             "logo_rail_log": [],
                             "text_rail": idx_sec["text_rail"],
+                            "text_rail_log": idx_sec["text_rail_log"],
                         },
                         {
                             "id": "sector",
                             "name": "赛道",
                             "default_series_id": sector_overlays[0].series_id,
                             "linear_svg": sector_svg,
-                            "log_svg": "",
+                            "log_svg": sector_log_svg,
                             "logo_rail_linear": [],
                             "logo_rail_log": [],
                             "text_rail": sector_text_rail,
+                            "text_rail_log": sector_text_rail_log,
                         },
                     ]
                     idx_sec["overlay_5y_svg"] = combined_svg
+                    idx_sec["overlay_5y_log_svg"] = combined_log_svg
                     idx_sec["text_rail"] = combined_text_rail
+                    idx_sec["text_rail_log"] = combined_text_rail_log
                 else:
                     market_sections.append(
                         {
@@ -928,13 +989,14 @@ def build_view_context(
                             "cards": sector_cards,
                             "legend_groups": [sector_cards],
                             "hide_legend_bar": True,
-                            "has_scale_toggle": False,
+                            "has_scale_toggle": True,
                             "tabs": [],
                             "logo_rail_linear": [],
                             "logo_rail_log": [],
                             "text_rail": sector_text_rail,
+                            "text_rail_log": sector_text_rail_log,
                             "overlay_5y_svg": sector_svg,
-                            "overlay_5y_log_svg": "",
+                            "overlay_5y_log_svg": sector_log_svg,
                             "overlay_5y_log": False,
                             "scale_tag": "等权累计 %",
                             "loupe_label": f"近{trend_days}日",
@@ -1034,11 +1096,12 @@ def build_view_context(
                 "cards": cards,
                 "legend_groups": legend_groups,
                 "hide_legend_bar": True,
-                "has_scale_toggle": is_mcap_board,
+                "has_scale_toggle": supports_scale_toggle,
                 "tabs": stock_tabs,
                 "logo_rail_linear": logo_rail_linear,
                 "logo_rail_log": logo_rail_log,
                 "text_rail": text_rail,
+                "text_rail_log": text_rail_log,
                 "overlay_5y_svg": overlay_5y_svg,
                 "overlay_5y_log_svg": overlay_5y_log_svg,
                 "overlay_5y_log": overlay_5y_log,
@@ -1355,36 +1418,98 @@ def build_view_context(
                 }
             )
 
-    # Personnel sections: split strictly into today vs earlier (collapsed), tagged by administrative rank
+    # Personnel sections: split strictly into today vs earlier (collapsed), tagged by administrative rank + event kind
     personnel_sections: list[dict[str, Any]] = []
     today_personnel_total = 0
     earlier_personnel_total = 0
     for scope_key, meta in config.personnel_scopes.items():
-        events = storage.get_personnel_events(
+        raw_events = storage.get_personnel_events(
             scope=scope_key,
             as_of_date=briefing_date,
             lookback_days=config.site.personnel_lookback_days,
             only_threshold=True,
-            limit=40,
+            limit=200,
         )
-        today_events: list[dict[str, Any]] = []
-        earlier_events: list[dict[str, Any]] = []
-        for ev in events:
+
+        def _norm_hl(text: str) -> str:
+            return "".join((text or "").split()).replace("同志", "")
+
+        ai_urls = {ev.get("url") for ev in raw_events if ev.get("extracted_by") == "ai" and ev.get("url")}
+        ai_hls = {
+            _norm_hl(ev.get("headline") or "")
+            for ev in raw_events
+            if ev.get("extracted_by") == "ai" and ev.get("headline")
+        }
+
+        events: list[dict[str, Any]] = []
+        seen_hl_dates: dict[str, str] = {}
+        seen_person_kind_dates: dict[tuple[str, str], str] = {}
+        for ev in raw_events:
+            hl_key = _norm_hl(ev.get("headline") or "")
+            # Drop stale rule-fallback rows when the same URL/headline was later extracted by AI
+            if ev.get("extracted_by") != "ai" and (
+                (ev.get("url") and ev.get("url") in ai_urls)
+                or (hl_key and hl_key in ai_hls)
+            ):
+                continue
+
+            kind_label, kind_class = classify_personnel_event_kind(
+                headline=ev.get("headline") or "",
+                title_change=ev.get("title_change") or "",
+                summary=ev.get("summary") or "",
+                source_id=ev.get("source_id") or "",
+            )
+            ev_date = ev.get("published_date") or ev.get("first_seen_date") or briefing_date
+
+            # Deduplicate identical headlines or identical (person, kind) across mirrors within 4 days
+            def _within_days(d1: str, d2: str, max_days: int = 4) -> bool:
+                try:
+                    return abs((datetime.strptime(d1, "%Y-%m-%d") - datetime.strptime(d2, "%Y-%m-%d")).days) <= max_days
+                except ValueError:
+                    return d1 == d2
+
+            if hl_key and hl_key in seen_hl_dates and _within_days(ev_date, seen_hl_dates[hl_key]):
+                # Allow multiple distinct people extracted from a single multi-person appointment notice
+                if ev.get("extracted_by") != "ai" or ev.get("person_name") in ("", "详见公告"):
+                    continue
+            pname = (ev.get("person_name") or "").strip()
+            if pname and pname != "详见公告" and "多人任免" not in pname:
+                pk = (pname, kind_label)
+                if pk in seen_person_kind_dates and _within_days(ev_date, seen_person_kind_dates[pk]):
+                    continue
+                seen_person_kind_dates[pk] = ev_date
+            if hl_key and hl_key not in seen_hl_dates:
+                seen_hl_dates[hl_key] = ev_date
+
             pub = ev.get("published_date")
             is_today = (pub == briefing_date) if pub else (ev.get("first_seen_date") == briefing_date)
             ev["is_today"] = is_today
+            is_single_subject_src = (ev.get("source_id") or "") in (
+                "ccdi_zggb_sc",
+                "ccdi_zggb_cf",
+                "people_fanfu",
+                "cpc_obituary",
+            )
+            rank_summary = (
+                f"{ev.get('summary') or ''} {ev.get('raw_snippet') or ''}"
+                if is_single_subject_src
+                else (ev.get("summary") or "")
+            )
             rank_label = normalize_rank_label(
                 ev.get("rank_level") or "",
                 headline=ev.get("headline") or "",
                 title_change=ev.get("title_change") or "",
+                summary=rank_summary,
                 scope=scope_key,
             )
             ev["rank_label"] = rank_label
             ev["rank_class"] = _rank_css_class(rank_label)
-            if is_today:
-                today_events.append(ev)
-            else:
-                earlier_events.append(ev)
+            ev["kind_label"] = kind_label
+            ev["kind_class"] = kind_class
+            events.append(ev)
+
+        today_events = [ev for ev in events if ev["is_today"]]
+        earlier_events = [ev for ev in events if not ev["is_today"]]
 
         today_personnel_total += len(today_events)
         earlier_personnel_total += len(earlier_events)

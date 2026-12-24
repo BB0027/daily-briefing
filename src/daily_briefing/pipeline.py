@@ -354,13 +354,28 @@ def run_pipeline(
 
         # 3. Government personnel sources (Web/Playwright + LLM or rule extraction)
         if not only_markets:
+            from datetime import timedelta
+
+            min_pub_date = (
+                datetime.strptime(run_date, "%Y-%m-%d")
+                - timedelta(days=config.site.personnel_lookback_days + 3)
+            ).strftime("%Y-%m-%d")
+            ai_cached_urls_by_scope: dict[str, set[str]] = {}
             for source in config.personnel_sources:
                 if not source.enabled:
                     continue
                 total_sources += 1
                 t0 = time.monotonic()
+                if source.scope not in ai_cached_urls_by_scope:
+                    ai_cached_urls_by_scope[source.scope] = storage.get_ai_extracted_urls(source.scope)
+                cached_urls = ai_cached_urls_by_scope[source.scope]
                 try:
-                    articles, page_res = fetch_personnel_articles(source, browser=browser)
+                    articles, page_res = fetch_personnel_articles(
+                        source,
+                        browser=browser,
+                        min_published_date=min_pub_date,
+                        skip_detail_urls=cached_urls if ai_client.enabled else None,
+                    )
                 except Exception as exc:
                     storage.log_run(
                         run_id=run_id,
@@ -395,15 +410,24 @@ def run_pipeline(
 
                 matched_records = 0
                 new_in_source = 0
-                for idx, art in enumerate(articles):
-                    use_ai = ai_client.enabled and idx < config.ai.max_articles_per_source
+                ai_calls_used = 0
+                for art in articles:
+                    if ai_client.enabled and art.url in cached_urls:
+                        matched_records += storage.touch_personnel_url(
+                            source.scope, art.url, seen_date=run_date
+                        )
+                        continue
+                    use_ai = ai_client.enabled and ai_calls_used < config.ai.max_articles_per_source
                     if use_ai:
+                        ai_calls_used += 1
                         recs = extract_personnel_with_ai(art, source, ai_client)
+                        if recs and all(r.extracted_by == "ai" for r in recs):
+                            cached_urls.add(art.url)
                     else:
                         recs = extract_personnel_with_ai(
                             art,
                             source,
-                            OpenAICompatClient(config.ai) if use_ai else _disabled_ai_client(config),
+                            _disabled_ai_client(config),
                         )
                     for rec in recs:
                         is_new = storage.upsert_personnel_event(rec, seen_date=run_date)

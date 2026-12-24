@@ -194,29 +194,143 @@ MINISTERIAL_FULL_KEYWORDS = (
 
 MUNICIPALITIES = ("北京", "上海", "天津", "重庆")
 
+_POLITBURO_LOCAL_RE = re.compile(
+    r"(?:(?:北京|上海|天津|重庆)市委(?:原)?(?:主要负责同志|(?:委员、常委、)?(?<!副)书记))"
+    r"|(?:(?:广东|新疆)(?:维吾尔自治区|省)?(?:党委|省委)(?:原)?(?:主要负责同志|(?:委员、常委、)?(?<!副)书记))"
+)
+_FULL_MINISTERIAL_PATTERNS = (
+    re.compile(r"正部长级|正部级"),
+    re.compile(r"(?:第二十届|第十九届|二十届|十九届|十八届|十七届)?中央委员(?!会候补)"),
+    re.compile(r"全国人大.{1,18}委员会(?:原)?(?:主任委员|副主任委员)"),
+    re.compile(r"全国政协(?:原)?常委.{0,18}(?:主任|副主任)"),
+    re.compile(
+        r"(?:北京|上海|天津|重庆)[^，。；\n]{0,16}?(?:市政府|市政协|市人大常委会|市)(?:原)?(?:(?<!副)市长|(?<!副)主席|党组(?<!副)书记|(?<!副)主任)"
+    ),
+    re.compile(r"(?:省委|自治区党委)(?:原)?(?:主要负责同志|(?<!副)书记)"),
+    re.compile(r"(?<!副)省长|省政协(?:原)?(?:(?<!副)主席|党组(?<!副)书记)|省人大常委会(?:原)?(?<!副)主任"),
+    re.compile(r"(?:原)?国家(?:新闻出版)?广电总局(?:原)?(?:党组书记|局长)"),
+)
+
+_DISCIPLINE_TITLE_SUFFIX = (
+    r"委员长|副委员长|副主任委员|主任委员|副主任|主任|副书记|书记|副省长|省长|"
+    r"副市长|市长|副部长|部长|副局长|局长|副厅长|厅长|副主席|主席|副院长|院长|"
+    r"副检察长|检察长|副县长|县长|副区长|区长|副州长|州长|常委|委员|一级巡视员|"
+    r"二级巡视员|巡视员|纪检组组长|组长|董事长|副总经理|总经理|总会计师|副理事长|"
+    r"理事长|总工程师|副总经济师|支队长|副总裁|总裁|副会长|秘书长|会长|助理|调研员"
+)
+
+_DISCIPLINE_SPLIT_RE = re.compile(
+    r"^(.+?)(涉嫌严重违纪违法.+|严重违纪违法.+|严重职务违法.+|"
+    r"接受(?:中央纪委国家监委|国家监委)?(?:纪律)?审查.+|"
+    r"接受(?:国家监委)?监察调查.*|被[“\"]?双开[”\"]?.*|被开除党籍.*|被开除公职.*)$"
+)
+_OBITUARY_RE = re.compile(
+    r"^(.{0,36}?)([\u4e00-\u9fa5·]{2,5}?)(?:同志|先生|女士)(?:因病)?(?:逝世|病逝|去世).*$"
+)
+
+
+def classify_personnel_event_kind(
+    *,
+    headline: str = "",
+    title_change: str = "",
+    summary: str = "",
+    source_id: str = "",
+) -> tuple[str, str]:
+    """Return (label, css_class) for non-routine events (双开/处分/审查调查/逝世), or ('', '')."""
+    primary = f"{headline} {title_change}"
+    full = f"{primary} {summary}"
+    if "双开" in primary or ("开除党籍" in primary and ("公职" in primary or "军籍" in primary)):
+        return "双开", "kind-discipline"
+    if any(k in primary for k in ("开除党籍", "开除公职", "开除军籍", "撤职", "罢免", "政务处分", "党纪处分")):
+        return "处分", "kind-discipline"
+    if any(k in primary for k in ("审查调查", "纪律审查", "监察调查", "涉嫌严重违纪违法", "被查", "落马")):
+        return "审查调查", "kind-probe"
+    if any(k in primary for k in ("逝世", "病逝", "去世", "讣告")) or source_id == "cpc_obituary":
+        return "逝世", "kind-obituary"
+    if "双开" in full or ("开除党籍" in full and "开除公职" in full):
+        return "双开", "kind-discipline"
+    if any(k in full for k in ("开除党籍", "开除公职")):
+        return "处分", "kind-discipline"
+    if any(k in full for k in ("接受中央纪委国家监委", "纪律审查和监察调查")):
+        return "审查调查", "kind-probe"
+    if "逝世" in full:
+        return "逝世", "kind-obituary"
+    return "", ""
+
+
+_VICE_ROLE_ONLY_RE = re.compile(
+    r"副省长|省委副书记|自治区党委(?:原)?副书记|市委(?:原)?副书记|省委常委|市委常委|"
+    r"自治区党委(?:原)?常委|省纪委书记|自治区纪委书记|纪律检查委员会书记|"
+    r"宣传部(?:原)?部长|组织部(?:原)?部长|统战部(?:原)?部长|政法委(?:原)?书记|省委秘书长|"
+    r"副部长|副局长|副市长|政协(?:原)?副主席|人大常委会(?:原)?副主任|副台长|副司令员|副政委|"
+    r"政府副主席|自治区政府副主席|副会长|副院长|副总经理|总会计师|纪检组组长"
+)
+
+
+def _match_top_rank(text: str) -> str | None:
+    if any(
+        k in text
+        for k in (
+            "国家主席",
+            "国务院总理",
+            "中共中央总书记",
+            "政治局常委",
+            "全国人大常委会委员长",
+            "全国政协主席",
+            "中央军委主席",
+        )
+    ):
+        return "正国级"
+    if any(
+        k in text
+        for k in (
+            "国家副主席",
+            "国务院副总理",
+            "国务委员",
+            "政治局委员",
+            "中央书记处书记",
+            "全国人大常委会副委员长",
+            "全国政协副主席",
+            "中央军委副主席",
+            "最高人民法院院长",
+            "最高人民检察院检察长",
+            "国家监察委员会主任",
+        )
+    ) or _POLITBURO_LOCAL_RE.search(text):
+        return "副国级"
+    if any(pat.search(text) for pat in _FULL_MINISTERIAL_PATTERNS):
+        return "正部级"
+    return None
+
 
 def normalize_rank_label(
     rank_level: str,
     *,
     headline: str = "",
     title_change: str = "",
+    summary: str = "",
     scope: str = "",
 ) -> str:
     """Normalize verbose or legacy rank strings into crisp standard Chinese administrative grades."""
     raw = (rank_level or "").strip()
-    ctx = f"{headline} {title_change}"
+    tc = (title_change or "").strip()
 
-    # Upgrade explicit top national ranks
-    if any(k in ctx for k in ("国家主席", "国务院总理", "中共中央总书记", "政治局常委", "全国人大常委会委员长", "全国政协主席", "中央军委主席")):
-        return "正国级"
-    if any(k in ctx for k in ("国家副主席", "国务院副总理", "国务委员", "政治局委员", "中央书记处书记", "全国人大常委会副委员长", "全国政协副主席", "中央军委副主席", "最高人民法院院长", "最高人民检察院检察长", "国家监察委员会主任")):
-        return "副国级"
+    # 1. Always inspect the individual's own title_change first so multi-person headlines never leak a higher rank onto deputies
+    if tc:
+        tc_rank = _match_top_rank(tc)
+        if tc_rank:
+            return tc_rank
+        if _VICE_ROLE_ONLY_RE.search(tc):
+            # Explicit deputy role in title_change (e.g., 副省长 / 省委副书记 / 省委常委) — do not let headline/body upgrade it
+            if raw in ("副部级", "正厅级", "副厅级", "厅局级", "正处级", "副处级", "处级"):
+                return raw
+            return "副部级" if scope == "national_vice_ministerial" else "厅局级"
 
-    # Municipality full-ministerial leadership check (e.g., 北京市政协党组书记 / 北京市委书记)
-    if any(m in ctx for m in MUNICIPALITIES) and any(
-        k in ctx for k in ("市委书记", "市长", "市政协主席", "市政协党组书记", "市人大常委会主任")
-    ) and "副" not in title_change:
-        return "正部级"
+    # 2. Fall back to headline + summary for single-subject or vague title_change (e.g., 职务调整 / 审查调查 / 逝世)
+    ctx = f"{headline} {tc} {summary}"
+    ctx_rank = _match_top_rank(ctx)
+    if ctx_rank:
+        return ctx_rank
 
     if raw in STANDARD_RANKS:
         return raw
@@ -229,8 +343,6 @@ def normalize_rank_label(
     if "正部" in raw:
         return "正部级"
     if "省部" in raw or "副部" in raw or "中管" in raw:
-        if any(k in ctx for k in ("省委书记", "省长", "省政协主席", "省政协党组书记", "省人大常委会主任")) and "副省长" not in ctx and "副书记" not in ctx:
-            return "正部级"
         return "副部级"
     if "正厅" in raw:
         return "正厅级"
@@ -250,6 +362,8 @@ def normalize_rank_label(
     # Fallback inference from context / scope
     if "全国人民代表大会常务委员会任免" in ctx or "全国人大常委会" in ctx:
         return "副部级"
+    if "中央纪委国家监委" in ctx or "中管干部" in ctx:
+        return "副部级"
     if "省人民政府任免" in ctx or "省政府最新人事任免" in ctx:
         return "厅局级"
     if scope == "national_vice_ministerial":
@@ -260,29 +374,72 @@ def normalize_rank_label(
 
 
 def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> tuple[str, bool]:
-    text = f"{article.title}\n{article.body_text[:1200]}"
+    body_head = article.body_text[:1200]
+    text = f"{article.title}\n{body_head}"
     min_score = _rank_score(source.min_rank)
 
     if any(kw in article.title for kw in GRASSROOTS_ONLY_KEYWORDS):
         return "科级及以下", False
+    if any(kw in article.title for kw in ("八项规定", "典型问题", "问题情况通报")):
+        return "待确认", False
 
     # Highest national leadership (副国级 / 正国级)
-    if any(kw in text for kw in NATIONAL_TOP_KEYWORDS):
-        if any(k in text for k in ("国家主席", "国务院总理", "中共中央总书记", "政治局常委", "全国人大常委会委员长", "全国政协主席", "中央军委主席")):
+    if any(kw in text for kw in NATIONAL_TOP_KEYWORDS) or _POLITBURO_LOCAL_RE.search(text):
+        if any(
+            k in text
+            for k in (
+                "国家主席",
+                "国务院总理",
+                "中共中央总书记",
+                "政治局常委",
+                "全国人大常委会委员长",
+                "全国政协主席",
+                "中央军委主席",
+            )
+        ):
             rank = "正国级"
         else:
             rank = "副国级"
         return rank, _rank_score(rank) >= min_score
 
+    # Dedicated national central-cadre anti-corruption & obituary channels
+    if source.id in ("ccdi_zggb_sc", "ccdi_zggb_cf", "cpc_obituary") or "中央纪委国家监委" in article.title:
+        rank = normalize_rank_label(
+            "副部级",
+            headline=article.title,
+            summary=body_head,
+            scope=source.scope,
+        )
+        return rank, _rank_score(rank) >= min_score
+
+    # Dedicated Hunan CCDI anti-corruption channels (处级及以上)
+    if source.id in ("sxfj_zjsc", "sxfj_djcf"):
+        if any(pat.search(text) for pat in _FULL_MINISTERIAL_PATTERNS):
+            rank = "正部级"
+        elif any(k in text for k in ("省政协原副主席", "省政协副主席", "省人大常委会原副主任", "省人大常委会副主任", "副省长", "省委常委")):
+            rank = "副部级"
+        elif any(
+            k in text
+            for k in (
+                "厅原", "省司法厅", "省生态环境厅", "省商务厅", "省体育局", "省人民政府办公厅",
+                "市委原常委", "市委常委", "市政协原", "市人大常委会原", "原一级巡视员", "一级巡视员",
+                "集团有限责任公司原党委书记", "集团原党委书记", "开放大学原党委书记", "农信社", "农村信用社",
+            )
+        ):
+            rank = "厅局级"
+        else:
+            rank = "处级"
+        return rank, _rank_score(rank) >= min_score
+
     # Source-specific strong signals
     if source.id == "ce_sbj":
-        rank = normalize_rank_label("省部级/副部级+", headline=article.title, scope=source.scope)
+        rank = normalize_rank_label("省部级/副部级+", headline=article.title, summary=body_head, scope=source.scope)
         return rank, True
     if source.id == "ce_zyrm" and ("国务院任免" in text or "部" in article.title or "局" in article.title):
-        rank = normalize_rank_label("省部级/中管", headline=article.title, scope=source.scope)
+        rank = normalize_rank_label("省部级/中管", headline=article.title, summary=body_head, scope=source.scope)
         return rank, True
 
-    if any(kw in text for kw in VICE_MINISTERIAL_KEYWORDS):
+    if any(kw in text for kw in VICE_MINISTERIAL_KEYWORDS) or any(pat.search(text) for pat in _FULL_MINISTERIAL_PATTERNS):
         # Avoid falsely tagging prefecture-level 市委书记 as vice-ministerial unless deputy-provincial/municipality
         if "市委书记" in article.title and not any(
             city in article.title
@@ -294,7 +451,7 @@ def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> 
         ):
             rank = "正厅级"
         else:
-            rank = normalize_rank_label("副部级及以上", headline=article.title, scope=source.scope)
+            rank = normalize_rank_label("副部级及以上", headline=article.title, summary=body_head, scope=source.scope)
         return rank, _rank_score(rank) >= min_score
 
     if any(kw in text for kw in PROVINCIAL_HALL_KEYWORDS):
@@ -302,7 +459,7 @@ def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> 
         return rank, _rank_score(rank) >= min_score
 
     if any(kw in text for kw in DIVISION_KEYWORDS):
-        rank = normalize_rank_label("处级及以上", headline=article.title, scope=source.scope)
+        rank = normalize_rank_label("处级及以上", headline=article.title, summary=body_head, scope=source.scope)
         return rank, _rank_score(rank) >= min_score
 
     # If from a dedicated Hunan/Liuyang official portal with 任免/公示, keep as 厅处级
@@ -313,7 +470,59 @@ def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> 
 
 
 def _extract_person_and_change(title: str) -> tuple[str, str]:
-    """Heuristically split Chinese headlines like '卢军任四川省人民政府副省长'."""
+    """Heuristically split Chinese headlines for appointments, anti-corruption, expulsions, and obituaries."""
+    # 1. Anti-corruption / disciplinary investigation / expulsion headlines
+    dm = _DISCIPLINE_SPLIT_RE.match(title)
+    if dm:
+        prefix = dm.group(1).strip()
+        action = dm.group(2).strip()
+        # Clean concise action label
+        if "被“双开”" in action or '被"双开"' in action or "被双开" in action:
+            action_short = "被“双开”"
+        elif "开除党籍和公职" in action:
+            action_short = "严重违纪违法被开除党籍和公职"
+        elif "开除党籍军籍" in action:
+            action_short = "严重违纪违法被开除党籍军籍"
+        elif "开除党籍" in action:
+            action_short = "严重违纪违法被开除党籍"
+        elif "开除公职" in action:
+            action_short = "严重职务违法被开除公职"
+        elif "纪律审查和监察调查" in action:
+            action_short = "接受纪律审查和监察调查"
+        elif "审查调查" in action:
+            action_short = "接受审查调查"
+        elif "监察调查" in action:
+            action_short = "接受监察调查"
+        else:
+            action_short = action[:40]
+
+        # Pure name prefix (e.g. "陈吉宁", "张又侠、刘振立")
+        if re.fullmatch(r"[\u4e00-\u9fa5·、]{2,11}", prefix) and not any(
+            tok in prefix for tok in ("省", "市", "委", "局", "厅", "部", "院", "集团", "公司")
+        ):
+            return prefix, action_short
+
+        # "<role_title><person_name>" (e.g. "十四届全国人大社会建设委员会副主任委员沈晓明")
+        role_m = re.match(
+            rf"^(.+(?:{_DISCIPLINE_TITLE_SUFFIX}))([\u4e00-\u9fa5·]{{2,4}})$",
+            prefix,
+        )
+        if role_m:
+            role_part = role_m.group(1).strip("，、 ")
+            name_part = role_m.group(2).strip()
+            return name_part, f"{role_part}，{action_short}"
+        return "详见公告", title
+
+    # 2. Official obituary headlines (e.g. "刘国光同志逝世", "董建华先生逝世")
+    om = _OBITUARY_RE.match(title)
+    if om:
+        role_prefix = om.group(1).strip("，、 ")
+        name_part = om.group(2).strip()
+        if not any(tok in name_part for tok in ("中央", "市委", "省委", "政府", "全国")):
+            change_txt = f"{role_prefix}，因病逝世" if role_prefix else "逝世"
+            return name_part, change_txt
+
+    # 3. Standard appointment / removal headlines
     if any(title.startswith(prefix) for prefix in INSTITUTION_PREFIXES):
         return "详见公告", title
     m = re.match(r"^([\u4e00-\u9fa5·、，]{2,14}?)(?:同志)?(任|出任|兼任|调任|当选|辞去|拟任|免去)(.+)$", title)
@@ -366,24 +575,35 @@ def extract_personnel_by_rules(
 
 
 PERSONNEL_SYSTEM_PROMPT = """你是一位严谨的政务人事信息结构化抽取助手。
-请只根据提供的标题与正文，抽取明确的党政干部职务任免、拟任公示或职务调整信息，严禁编造正文未出现的人名或职务。
+请只根据提供的标题与正文，抽取明确的党政军领导干部人事变动信息，严禁编造正文未出现的人名或职务。
+变动类型涵盖以下四类：
+1. 常规职务任免、选举当选、拟任公示、辞职免职及高层职务调整（如「某某市委主要负责同志职务调整」）
+2. 纪检监察审查调查（涉嫌严重违纪违法接受审查调查、被查）
+3. 党纪政务处分（被“双开”、开除党籍、开除公职、开除党籍军籍、撤职、罢免等）
+4. 副部级及以上（含离退休）党政军领导干部逝世/讣告
+
 输出必须是严格的 JSON 对象，格式如下：
 {
   "events": [
     {
       "person_name": "姓名（若单篇公告涉及超过3人且为批量任免，可写'多人任免（如张三、李四等）'）",
-      "organization": "涉及地区或单位（如'中央/国务院'、'四川省'、'湖南省民政厅'、'长沙市'、'浏阳市'）",
-      "title_change": "具体任免变动（35字以内，客观准确）",
+      "organization": "涉及地区或单位（如'中央/国务院'、'上海市'、'湖南省'、'长沙市'、'浏阳市'）",
+      "title_change": "具体职务与变动结果（40字以内，反腐/逝世须保留原关键职务并注明'接受审查调查'/'被双开'/'开除党籍'/'因病逝世'）",
       "rank_level": "正国级|副国级|正部级|副部级|正厅级|副厅级|正处级|副处级|科级及以下|待确认",
       "meets_threshold": true,
       "sub_region": "中央/国家领导|中央/部委|外省|湖南省级|长沙市|浏阳市|湖南其他市州",
       "published_date": "YYYY-MM-DD 或 null",
-      "summary": "一句客观摘要（50字以内）"
+      "summary": "一句客观摘要（55字以内）"
     }
   ]
 }
-注意：当监控门槛为「副部级及以上」时，必须涵盖副部级、正部级、副国级直至正国级（最高级别）的全部高层任免。
-如果文章属于公务员招聘、考试录用、培训动态、无更新说明等非干部职务任免内容，返回 {"events": []}。"""
+行政级别判定要点：
+- 正国级：国家主席、国务院总理、中央政治局常委、全国人大常委会委员长、全国政协主席、中央军委主席等。
+- 副国级：中央政治局委员（含北京/上海/天津/重庆市委书记及广东/新疆省委书记）、国务院副总理、国务委员、全国人大副委员长、全国政协副主席、中央军委副主席、两高院长等。
+- 正部级：各省省委书记/省长/省人大主任/省政协主席、直辖市市长/政协主席、部委部长、中央委员、全国人大专门委员会主任/副主任委员、正部长级离退休干部等。
+- 副部级：省委常委/副省长/省人大副主任/省政协副主席、部委副部长、中管干部、副部长级离退休干部等。
+注意：当监控门槛为「副部级及以上」时，必须涵盖副部级、正部级、副国级直至正国级的全部高层变动。
+如果文章属于违反中央八项规定精神典型问题集体通报、公务员招聘、考试录用、培训动态、无更新说明等非个人职务/状态变动内容，返回 {"events": []}。"""
 
 
 def extract_personnel_with_ai(
@@ -402,7 +622,7 @@ def extract_personnel_with_ai(
         f"文章标题：{article.title}\n"
         f"抓取到的日期线索：{article.published_date or '未知'}\n"
         f"文章正文：\n{body}\n\n"
-        f"请抽取其中明确的人事任免记录，并判断每条记录是否达到「{source.min_rank}及以上」门槛（meets_threshold）。"
+        f"请抽取其中明确的人事任免、反腐审查、双开处分或高层讣告记录，并判断每条记录是否达到「{source.min_rank}及以上」门槛（meets_threshold）。"
     )
 
     try:
@@ -421,12 +641,19 @@ def extract_personnel_with_ai(
                 continue
             raw_rank = str(ev.get("rank_level") or "待确认").strip()
             t_change = str(ev.get("title_change") or article.title).strip()[:100]
-            rank = normalize_rank_label(
-                raw_rank,
-                headline=article.title,
-                title_change=t_change,
-                scope=source.scope,
-            ) if raw_rank != "科级及以下" else "科级及以下"
+            summary_txt = str(ev.get("summary") or article.title).strip()[:160]
+            rank_summary = f"{summary_txt} {body[:600]}" if len(raw_events) == 1 else summary_txt
+            rank = (
+                normalize_rank_label(
+                    raw_rank,
+                    headline=article.title,
+                    title_change=t_change,
+                    summary=rank_summary,
+                    scope=source.scope,
+                )
+                if raw_rank != "科级及以下"
+                else "科级及以下"
+            )
             ai_meets = bool(ev.get("meets_threshold", False))
             # Guardrail: trust explicit rank score if clearly below threshold
             score = _rank_score(rank)
@@ -446,7 +673,7 @@ def extract_personnel_with_ai(
                     rank_level=rank,
                     meets_threshold=meets,
                     headline=article.title,
-                    summary=str(ev.get("summary") or article.title).strip()[:160],
+                    summary=summary_txt,
                     source_id=source.id,
                     source_name=source.name,
                     url=article.url,
