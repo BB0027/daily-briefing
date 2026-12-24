@@ -86,6 +86,24 @@ markets:
         market_tag: "A股"
         currency: "CNY"
 
+  - id: "gold"
+    name: "黄金"
+    description: "国际黄金（COMEX，美元/盎司）与国内黄金 ETF（跟踪上海金 Au99.99）"
+    items:
+      - id: "gold_comex"
+        name: "国际黄金 (USD/oz)"
+        symbol: "GC=F"
+        fallback_symbols: ["GLD"]
+        market_tag: "COMEX"
+        currency: "USD"
+      - id: "gold_cn_etf"
+        name: "国内黄金 ETF (159934)"
+        symbol: "159934.SZ"
+        tencent_symbol: "sz159934"
+        fallback_symbols: ["518880.SS"]
+        market_tag: "A股"
+        currency: "CNY"
+
   - id: "ai_giants"
     name: "AI 核心巨头"
     description: "英伟达、Anthropic、微软（Azure）、Google（Alphabet）股价追踪"
