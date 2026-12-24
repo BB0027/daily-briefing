@@ -6,12 +6,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .ai.client import OpenAICompatClient
 from .ai.processors import extract_metric_with_ai, extract_personnel_with_ai
 from .config import AppConfig
 from .fetchers.browser import PlaywrightBrowserManager
+from .fetchers.macro import fetch_macro_provider
 from .fetchers.market import fetch_fx_rates_to_usd, fetch_market_item
 from .fetchers.web import fetch_custom_metric, fetch_personnel_articles
 from .renderer.html import render_static_site
@@ -78,7 +80,7 @@ def run_pipeline(
                     total_sources += 1
                     existing_cnt = storage.count_metric_values(item.id)
                     need_long = existing_cnt < 250
-                    fetch_period = "6y" if need_long else "15d"
+                    fetch_period = "2y" if need_long else "15d"
                     res = fetch_market_item(
                         item,
                         period=fetch_period,
@@ -149,6 +151,140 @@ def run_pipeline(
                             message=res.error or "抓取失败",
                         )
                         logger.warning("[MARKET ERR] %s: %s", item.name, res.error)
+
+            # 1b. Macro "三板斧" indicators (batched per provider, zero AI)
+            if config.macro_groups:
+                as_of_dt = datetime.strptime(run_date, "%Y-%m-%d").date()
+                enabled_macro_items = [
+                    (mgroup, mitem)
+                    for mgroup in config.macro_groups
+                    for mitem in mgroup.items
+                    if mitem.enabled
+                ]
+                existing_dates_map = {
+                    mitem.id: storage.get_metric_dates(mitem.id)
+                    for _, mitem in enabled_macro_items
+                }
+                provider_results: dict[str, Any] = {}
+                seen_providers: set[str] = set()
+                for _, mitem in enabled_macro_items:
+                    if mitem.provider in seen_providers:
+                        continue
+                    seen_providers.add(mitem.provider)
+                    try:
+                        batch = fetch_macro_provider(
+                            mitem.provider,
+                            existing_dates_by_metric=existing_dates_map,
+                            as_of=as_of_dt,
+                        )
+                        provider_results.update(batch)
+                    except Exception as exc:
+                        logger.warning("[MACRO PROVIDER ERR] %s: %s", mitem.provider, exc)
+
+                for mgroup, mitem in enabled_macro_items:
+                    sort_idx += 1
+                    total_sources += 1
+                    mres = provider_results.get(mitem.id)
+                    storage.upsert_metric_meta(
+                        metric_id=mitem.id,
+                        name=mitem.name,
+                        group_id=mgroup.id,
+                        group_name=mgroup.name,
+                        symbol=mitem.provider,
+                        market_tag=mitem.category_tag or mitem.frequency,
+                        unit=mitem.unit,
+                        currency="",
+                        fetcher=(mres.fetcher_used if mres and mres.fetcher_used else mitem.provider),
+                        sort_order=sort_idx,
+                    )
+                    if mres and mres.ok and mres.history:
+                        metrics_ok += 1
+                        ok_sources += 1
+                        storage.upsert_metric_values_bulk(
+                            metric_id=mitem.id,
+                            history=mres.history,
+                            source_mode="direct",
+                            meta={
+                                "provider": mitem.provider,
+                                "fetcher": mres.fetcher_used,
+                                "note": mres.note,
+                            },
+                            fallback_prev_for_single=mres.prev_value,
+                        )
+                        storage.log_run(
+                            run_id=run_id,
+                            run_date=run_date,
+                            source_id=mitem.id,
+                            source_name=mitem.name,
+                            category=mgroup.name,
+                            status="ok",
+                            fetcher_used=mres.fetcher_used,
+                            items_count=len(mres.history),
+                            duration_ms=mres.duration_ms,
+                            message=f"最新 {mres.latest_value}% ({mres.latest_date})",
+                        )
+                        logger.info(
+                            "[MACRO OK] %s (%s) = %s%% (%s, +%d rows)",
+                            mitem.name,
+                            mres.fetcher_used,
+                            mres.latest_value,
+                            mres.latest_date,
+                            len(mres.history),
+                        )
+                    elif mres and mres.ok and not mres.history:
+                        # Cached quarterly/monthly series with no new filing yet
+                        cached_pt = storage.get_latest_metric_on_or_before(mitem.id, run_date)
+                        if cached_pt is not None:
+                            metrics_ok += 1
+                            ok_sources += 1
+                            storage.log_run(
+                                run_id=run_id,
+                                run_date=run_date,
+                                source_id=mitem.id,
+                                source_name=mitem.name,
+                                category=mgroup.name,
+                                status="ok",
+                                fetcher_used=mres.fetcher_used,
+                                items_count=0,
+                                duration_ms=mres.duration_ms,
+                                message=f"缓存最新 {cached_pt.value}% ({cached_pt.date})",
+                            )
+                            logger.info(
+                                "[MACRO CACHE] %s = %s%% (%s)",
+                                mitem.name,
+                                cached_pt.value,
+                                cached_pt.date,
+                            )
+                        else:
+                            metrics_failed += 1
+                            storage.log_run(
+                                run_id=run_id,
+                                run_date=run_date,
+                                source_id=mitem.id,
+                                source_name=mitem.name,
+                                category=mgroup.name,
+                                status="error",
+                                fetcher_used=mres.fetcher_used,
+                                items_count=0,
+                                duration_ms=mres.duration_ms,
+                                message="未获取到历史或缓存数据",
+                            )
+                    else:
+                        metrics_failed += 1
+                        err_msg = (mres.error if mres else "未知宏观数据源") or "抓取失败"
+                        storage.log_run(
+                            run_id=run_id,
+                            run_date=run_date,
+                            source_id=mitem.id,
+                            source_name=mitem.name,
+                            category=mgroup.name,
+                            status="error",
+                            fetcher_used=(mres.fetcher_used if mres else mitem.provider),
+                            items_count=0,
+                            duration_ms=(mres.duration_ms if mres else 0),
+                            message=err_msg,
+                        )
+                        logger.warning("[MACRO ERR] %s: %s", mitem.name, err_msg)
 
             # 2. Optional custom web/Playwright numeric metrics
             for cm in config.custom_metrics:

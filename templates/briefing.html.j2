@@ -816,7 +816,9 @@
         <div class="hero-stage">
           <div class="curve-head">
             <span class="curve-label">{{ site.long_trend_years }}年</span>
-            {% if sec.overlay_5y_log %}
+            {% if sec.scale_tag %}
+              <span class="curve-scale-tag">{{ sec.scale_tag }}</span>
+            {% elif sec.overlay_5y_log %}
               <span class="curve-scale-tag">对数</span>
             {% endif %}
           </div>
@@ -833,7 +835,7 @@
                     {% else %}
                       <span class="swatch" style="background: {{ card.color }};"></span>
                     {% endif %}
-                    <span>近{{ site.trend_days }}日</span>
+                    <span>{{ sec.loupe_label or ('近' ~ site.trend_days ~ '日') }}</span>
                   </span>
                   <span class="loupe-pct {{ card.delta_30d_class }}">{{ card.pct_30d_fmt }}</span>
                 </div>

@@ -315,6 +315,13 @@ class BriefingStorage:
         ).fetchone()
         return str(row[0]) if row and row[0] else None
 
+    def get_metric_dates(self, metric_id: str) -> set[str]:
+        rows = self.conn.execute(
+            "SELECT date FROM metric_values WHERE metric_id = ?",
+            (metric_id,),
+        ).fetchall()
+        return {str(r[0]) for r in rows}
+
     def upsert_metric_values_bulk(
         self,
         *,
@@ -431,6 +438,7 @@ class BriefingStorage:
         calendar_days: int,
         require_full_span: bool = False,
         slack_days: int = 18,
+        anchor_lookback_days: int = 12,
     ) -> tuple[list[MetricSeriesPoint], bool]:
         """Return series covering [end_date - calendar_days, end_date] and whether full span exists.
 
@@ -457,9 +465,9 @@ class BriefingStorage:
             (metric_id, start_str, end_date),
         ).fetchall()
 
-        # Include closest prior trading day right before start_str if start_str is a weekend/holiday
+        # Include closest prior trading day / release right before start_str so curves anchor cleanly
         if not rows or rows[0]["date"] > start_str:
-            anchor_min = (start_dt - timedelta(days=12)).strftime("%Y-%m-%d")
+            anchor_min = (start_dt - timedelta(days=anchor_lookback_days)).strftime("%Y-%m-%d")
             anchor = self.conn.execute(
                 """
                 SELECT date, value, prev_value, change_abs, change_pct, trade_date

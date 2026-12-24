@@ -40,6 +40,40 @@ def _format_signed(val: float | None, *, is_pct: bool = False) -> str:
     return f"{sign}{val:,.2f}"
 
 
+def _format_macro_value(val: float, *, delta_unit: str = "pp") -> str:
+    if delta_unit == "bp":
+        return f"{val:.2f}%"
+    if abs(val) < 0.005:
+        return "0.00%"
+    sign = "+" if val > 0 else ""
+    return f"{sign}{val:.2f}%"
+
+
+def _format_macro_delta(diff_val: float | None, *, delta_unit: str = "pp") -> str:
+    if diff_val is None:
+        return "—"
+    if delta_unit == "bp":
+        bp = diff_val * 100.0
+        if abs(bp) < 0.05:
+            return "0.0 bp"
+        sign = "+" if bp > 0 else ""
+        return f"{sign}{bp:.1f} bp"
+    if abs(diff_val) < 0.005:
+        return "0.0 pp"
+    sign = "+" if diff_val > 0 else ""
+    return f"{sign}{diff_val:.1f} pp"
+
+
+def _format_macro_period(date_str: str, frequency: str) -> str:
+    if frequency == "日度":
+        return f"截至 {date_str}"
+    if frequency == "季度":
+        mo = int(date_str[5:7])
+        q = (mo - 1) // 3 + 1
+        return f"财报 {date_str[:4]}Q{q}"
+    return f"数据期 {date_str[:7]}"
+
+
 def _format_market_cap_usd(cap_usd: float | None) -> str:
     """Format raw USD market cap concisely in 亿美元 / 万亿美元."""
     if cap_usd is None or cap_usd <= 0:
@@ -379,6 +413,8 @@ def build_view_context(
                 "legend_groups": legend_groups,
                 "overlay_5y_svg": overlay_5y_svg,
                 "overlay_5y_log": overlay_5y_log,
+                "scale_tag": "对数" if overlay_5y_log else "",
+                "loupe_label": f"近{trend_days}日",
             }
         )
 
@@ -388,6 +424,207 @@ def build_view_context(
         max_cap = market_cap_rows[0]["cap_usd"]
         for row in market_cap_rows:
             row["bar_pct"] = round(max(1.2, (row["cap_usd"] / max_cap) * 100.0), 2)
+
+    # Macro "三板斧" overlay boards (true absolute % scale, zero normalization, 1y horizon)
+    for mgroup in config.macro_groups:
+        enabled_items = [it for it in mgroup.items if it.enabled]
+        if not enabled_items:
+            continue
+        macro_cards: list[dict[str, Any]] = []
+        macro_overlay_inputs: list[OverlaySeries] = []
+        m_default_assigned = False
+        is_30d_loupe = mgroup.loupe_mode == "30d"
+
+        for idx, mitem in enumerate(enabled_items):
+            series_color = mitem.color or DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
+            anchor_days = 105 if mitem.frequency == "季度" else (45 if mitem.frequency == "月度" else 12)
+            series_1y, _ = storage.get_metric_series_by_window(
+                mitem.id,
+                end_date=briefing_date,
+                calendar_days=long_calendar_days,
+                require_full_span=False,
+                anchor_lookback_days=anchor_days,
+            )
+            series_30d, _ = storage.get_metric_series_by_window(
+                mitem.id,
+                end_date=briefing_date,
+                calendar_days=trend_days,
+                require_full_span=False,
+                anchor_lookback_days=12,
+            )
+            latest = series_1y[-1] if series_1y else storage.get_latest_metric_on_or_before(mitem.id, briefing_date)
+
+            if latest is not None:
+                total_metrics_ok += 1
+                is_default = not m_default_assigned
+                m_default_assigned = True
+                if mitem.id not in all_series_ids:
+                    all_series_ids.append(mitem.id)
+
+                pts_1y = series_1y if series_1y else [latest]
+                pts_loupe = (series_30d if len(series_30d) >= 2 else pts_1y) if is_30d_loupe else pts_1y
+                loupe_win_start = win_30d_start if is_30d_loupe else win_5y_start
+
+                macro_overlay_inputs.append(
+                    OverlaySeries(
+                        series_id=mitem.id,
+                        name=mitem.name,
+                        color=series_color,
+                        points=pts_1y,
+                        is_index=False,
+                    )
+                )
+
+                # Period-over-period delta in bp (rates) or pp (YoY %)
+                diff_latest = (
+                    (pts_1y[-1].value - pts_1y[-2].value)
+                    if len(pts_1y) >= 2
+                    else latest.change_abs
+                )
+                delta_str = _format_macro_delta(diff_latest, delta_unit=mitem.delta_unit)
+                delta_cmp = (diff_latest * 100.0) if (diff_latest is not None and mitem.delta_unit == "bp") else diff_latest
+                if delta_cmp is None or abs(delta_cmp) < (0.05 if mitem.delta_unit == "bp" else 0.005):
+                    delta_cls = "delta-flat"
+                else:
+                    delta_cls = _delta_css_class(delta_cmp, up_color=up_color)
+
+                # Loupe window net change (30d bp for rates, 1y pp for monthly/quarterly YoY)
+                loupe_diff = (
+                    (pts_loupe[-1].value - pts_loupe[0].value)
+                    if len(pts_loupe) >= 2
+                    else None
+                )
+                loupe_delta_str = _format_macro_delta(loupe_diff, delta_unit=mitem.delta_unit)
+                loupe_cmp = (loupe_diff * 100.0) if (loupe_diff is not None and mitem.delta_unit == "bp") else loupe_diff
+                if loupe_cmp is None or abs(loupe_cmp) < (0.05 if mitem.delta_unit == "bp" else 0.005):
+                    loupe_cls = "delta-flat"
+                else:
+                    loupe_cls = _delta_css_class(loupe_cmp, up_color=up_color)
+
+                loupe_svg = render_compact_curve_svg(
+                    pts_loupe,
+                    color=series_color,
+                    width=256,
+                    height=86,
+                    label=f"{mitem.name}",
+                    multi_year=False,
+                    window_start=loupe_win_start,
+                    window_end=briefing_date,
+                    show_price_axis=True,
+                    unit_suffix=mitem.unit,
+                    show_zero_line=mgroup.show_zero_line,
+                    theme_name=theme_name,
+                )
+
+                vals_1y = [p.value for p in pts_1y]
+                if mitem.delta_unit == "bp":
+                    range_fmt = f"{long_years}年 {min(vals_1y):.2f}%–{max(vals_1y):.2f}%"
+                else:
+                    range_fmt = f"{long_years}年 {min(vals_1y):.1f}%–{max(vals_1y):.1f}%"
+
+                macro_cards.append(
+                    {
+                        "id": mitem.id,
+                        "name": mitem.name,
+                        "symbol": mitem.provider,
+                        "market_tag": mitem.category_tag or mitem.frequency,
+                        "currency": "",
+                        "unit": mitem.unit,
+                        "color": series_color,
+                        "is_index": False,
+                        "use_dash": False,
+                        "is_default": is_default,
+                        "has_data": True,
+                        "value_fmt": _format_macro_value(latest.value, delta_unit=mitem.delta_unit),
+                        "change_abs_fmt": delta_str,
+                        "change_pct_fmt": delta_str,
+                        "delta_class": delta_cls,
+                        "pct_30d_fmt": loupe_delta_str,
+                        "delta_30d_class": loupe_cls,
+                        "range_5y_fmt": range_fmt,
+                        "rs_label": _format_macro_period(latest.date, mitem.frequency),
+                        "rs_class": "rs-flat",
+                        "market_cap_fmt": mitem.source_note,
+                        "curve_30d_svg": loupe_svg,
+                        "trade_date": latest.date,
+                        "is_stale": False,
+                        "has_5y": bool(series_1y),
+                        "has_full_5y": True,
+                    }
+                )
+            else:
+                if mitem.id not in all_series_ids:
+                    all_series_ids.append(mitem.id)
+                macro_cards.append(
+                    {
+                        "id": mitem.id,
+                        "name": mitem.name,
+                        "symbol": mitem.provider,
+                        "market_tag": mitem.category_tag or mitem.frequency,
+                        "currency": "",
+                        "unit": mitem.unit,
+                        "color": series_color,
+                        "is_index": False,
+                        "use_dash": False,
+                        "is_default": False,
+                        "has_data": False,
+                        "value_fmt": "暂无数据",
+                        "change_abs_fmt": "—",
+                        "change_pct_fmt": "—",
+                        "delta_class": "delta-flat",
+                        "pct_30d_fmt": "—",
+                        "delta_30d_class": "delta-flat",
+                        "range_5y_fmt": "",
+                        "rs_label": "",
+                        "rs_class": "rs-flat",
+                        "market_cap_fmt": mitem.source_note,
+                        "curve_30d_svg": "",
+                        "trade_date": "—",
+                        "is_stale": True,
+                        "has_5y": False,
+                        "has_full_5y": False,
+                    }
+                )
+
+        if macro_cards and not m_default_assigned:
+            macro_cards[0]["is_default"] = True
+
+        m_legend_groups: list[list[dict[str, Any]]] = []
+        for c in macro_cards:
+            tag = c.get("market_tag") or ""
+            if not m_legend_groups or m_legend_groups[-1][0].get("market_tag", "") != tag:
+                m_legend_groups.append([c])
+            else:
+                m_legend_groups[-1].append(c)
+
+        macro_svg, _ = render_overlay_chart_svg(
+            macro_overlay_inputs,
+            window_start=win_5y_start,
+            window_end=briefing_date,
+            multi_year=True,
+            width=960,
+            height=268,
+            value_mode="raw",
+            unit_suffix="%",
+            show_zero_line=mgroup.show_zero_line,
+            show_tail_band=is_30d_loupe,
+            theme_name=theme_name,
+        )
+
+        market_sections.append(
+            {
+                "id": mgroup.id,
+                "name": mgroup.name,
+                "description": mgroup.description,
+                "note": "",
+                "cards": macro_cards,
+                "legend_groups": m_legend_groups,
+                "overlay_5y_svg": macro_svg,
+                "overlay_5y_log": False,
+                "scale_tag": "利率 %" if not mgroup.show_zero_line else "同比 %",
+                "loupe_label": f"近{trend_days}日" if is_30d_loupe else f"独立刻度 · {long_years}年",
+            }
+        )
 
     # Custom metrics section (if any configured & enabled)
     enabled_custom = [cm for cm in config.custom_metrics if cm.enabled]

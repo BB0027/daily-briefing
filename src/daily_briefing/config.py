@@ -17,7 +17,7 @@ class SiteConfig:
     up_color: str = "red"  # "red" (A-share红涨绿跌) or "green" (国际绿涨红跌)
     theme: str = "swiss"  # swiss | broadsheet | obsidian | zen_ink
     trend_days: int = 30
-    long_trend_years: int = 5
+    long_trend_years: int = 1
     personnel_lookback_days: int = 14
     archive_limit: int = 90
 
@@ -60,6 +60,30 @@ class MarketGroupConfig:
     description: str = ""
     note: str = ""
     items: list[MarketItemConfig] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class MacroItemConfig:
+    id: str
+    name: str
+    provider: str
+    frequency: str = "月度"
+    unit: str = "%"
+    delta_unit: str = "pp"  # "bp" (interest rates) or "pp" (YoY %)
+    color: str = ""
+    category_tag: str = ""
+    source_note: str = ""
+    enabled: bool = True
+
+
+@dataclass(slots=True)
+class MacroGroupConfig:
+    id: str
+    name: str
+    description: str = ""
+    loupe_mode: str = "solo_1y"  # "30d" or "solo_1y"
+    show_zero_line: bool = True
+    items: list[MacroItemConfig] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -115,6 +139,7 @@ class AppConfig:
     site: SiteConfig
     ai: AIConfig
     market_groups: list[MarketGroupConfig]
+    macro_groups: list[MacroGroupConfig]
     custom_metrics: list[CustomMetricConfig]
     personnel_sources: list[PersonnelSourceConfig]
     personnel_scopes: dict[str, dict[str, str]]
@@ -198,6 +223,34 @@ def load_config(
             )
         )
 
+    macro_groups: list[MacroGroupConfig] = []
+    for mg in raw.get("macro", []):
+        m_items = [
+            MacroItemConfig(
+                id=item["id"],
+                name=item["name"],
+                provider=item["provider"],
+                frequency=item.get("frequency", "月度"),
+                unit=item.get("unit", "%"),
+                delta_unit=item.get("delta_unit", "pp"),
+                color=item.get("color", ""),
+                category_tag=item.get("category_tag", ""),
+                source_note=item.get("source_note", ""),
+                enabled=bool(item.get("enabled", True)),
+            )
+            for item in mg.get("items", [])
+        ]
+        macro_groups.append(
+            MacroGroupConfig(
+                id=mg["id"],
+                name=mg["name"],
+                description=mg.get("description", ""),
+                loupe_mode=mg.get("loupe_mode", "solo_1y"),
+                show_zero_line=bool(mg.get("show_zero_line", True)),
+                items=m_items,
+            )
+        )
+
     custom_metrics = [
         CustomMetricConfig(
             id=cm["id"],
@@ -273,6 +326,7 @@ def load_config(
         site=site,
         ai=ai,
         market_groups=market_groups,
+        macro_groups=macro_groups,
         custom_metrics=custom_metrics,
         personnel_sources=personnel_sources,
         personnel_scopes=personnel_scopes,

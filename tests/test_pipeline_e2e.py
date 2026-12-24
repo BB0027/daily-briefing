@@ -39,6 +39,30 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
         store.upsert_metric_value(metric_id="nvda", date="2026-12-23", value=140.0)
         store.upsert_metric_value(metric_id="nvda", date="2026-12-24", value=154.0)
 
+        store.upsert_metric_meta(
+            metric_id="macro_cn10y",
+            name="10Y 国债",
+            group_id="macro_rates",
+            group_name="宏观 · 货币利率",
+            symbol="em_treasury",
+            market_tag="利率",
+            unit="%",
+        )
+        store.upsert_metric_value(metric_id="macro_cn10y", date="2026-12-23", value=1.5211)
+        store.upsert_metric_value(metric_id="macro_cn10y", date="2026-12-24", value=1.5367)
+
+        store.upsert_metric_meta(
+            metric_id="macro_shrz_stock_yoy",
+            name="社融存量同比",
+            group_id="macro_credit_fiscal",
+            group_name="宏观 · 信用与财政",
+            symbol="pboc_credit",
+            market_tag="信用",
+            unit="%",
+        )
+        store.upsert_metric_value(metric_id="macro_shrz_stock_yoy", date="2026-10-31", value=7.2)
+        store.upsert_metric_value(metric_id="macro_shrz_stock_yoy", date="2026-11-30", value=7.0)
+
         store.upsert_personnel_event(
             PersonnelRecord(
                 scope="national_vice_ministerial",
@@ -61,10 +85,10 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
         )
         store.record_briefing_day(
             date="2026-12-24",
-            metrics_count=2,
+            metrics_count=4,
             new_personnel_count=1,
-            ok_sources=2,
-            total_sources=2,
+            ok_sources=4,
+            total_sources=4,
             ai_enabled=False,
         )
 
@@ -85,7 +109,7 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "<script" not in archive_day_html.lower()
     assert "<script" not in archive_idx_html.lower()
 
-    # Contains inline SVG overlay curves, dynamic readout switch CSS, RS, market cap board, rank badges
+    # Contains inline SVG overlay curves, dynamic readout switch CSS, RS, macro boards, rank badges
     assert "<svg" in index_html
     assert "英伟达" in index_html
     assert "测试干部" in index_html
@@ -98,9 +122,16 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "市值 3.42 万亿美元" in index_html
     assert "核心指数" in index_html
     assert "核心个股" in index_html
+    assert "宏观 · 货币利率" in index_html
+    assert "宏观 · 信用与财政" in index_html
+    assert "宏观 · 实体与物价" in index_html
+    assert "+1.6 bp" in index_html
+    assert "-0.2 pp" in index_html
     assert ':has([data-series="nvda"]:hover)' in index_html
-    assert ">2021<" in index_html
-    assert ">2026<" in index_html
+    assert ':has([data-series="macro_cn10y"]:hover)' in index_html
+    assert ">25-12<" in index_html
+    assert ">26-06<" in index_html
+    assert ">12-24<" in index_html
     assert "<nav" not in index_html.lower()
     assert "archive/2026-12-24.html" in index_html or "2026-12-24.html" in archive_idx_html
     assert (cfg.dist_dir / ".nojekyll").exists()

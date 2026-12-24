@@ -30,6 +30,20 @@ class MarketFetchResult:
 
 
 @dataclass(slots=True)
+class MacroFetchResult:
+    metric_id: str
+    ok: bool
+    history: list[tuple[str, float]] = field(default_factory=list)
+    latest_date: str | None = None
+    latest_value: float | None = None
+    prev_value: float | None = None
+    fetcher_used: str = ""
+    duration_ms: int = 0
+    note: str = ""
+    error: str = ""
+
+
+@dataclass(slots=True)
 class WebPageResult:
     ok: bool
     url: str
