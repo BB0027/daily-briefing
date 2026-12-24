@@ -48,6 +48,7 @@ class MarketItemConfig:
     fallback_symbols: list[str] = field(default_factory=list)
     tencent_symbol: str | None = None
     akshare_index: str | None = None
+    color: str = ""
     note: str = ""
 
 
@@ -180,6 +181,7 @@ def load_config(
                 fallback_symbols=list(item.get("fallback_symbols", [])),
                 tencent_symbol=item.get("tencent_symbol"),
                 akshare_index=item.get("akshare_index"),
+                color=item.get("color", ""),
                 note=item.get("note", ""),
             )
             for item in g.get("items", [])

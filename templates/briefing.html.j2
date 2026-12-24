@@ -205,50 +205,85 @@
     }
 
     /* =========================================================================
-       2-Column Dual-Curve Market Cards (30日曲线 + 5年曲线，不足五年留空)
+       Unified Market Overlay Boards (Pure-CSS :has() Hover Highlight & Switch)
        ========================================================================= */
-    .market-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .market-board {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 22px 24px 20px;
+      display: flex;
+      flex-direction: column;
       gap: 16px;
     }
 
-    .market-card {
-      background: var(--surface);
-      border-radius: var(--radius);
-      padding: 18px 20px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      transition: background-color 0.15s ease;
-    }
-    .market-card:hover { background: var(--surface-hover); }
-
-    .card-head {
+    .board-head {
       display: flex;
       justify-content: space-between;
-      align-items: baseline;
-      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px 20px;
     }
 
-    .card-name {
-      font-size: 15.5px;
-      font-weight: 650;
+    .board-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
       color: var(--ink);
     }
 
-    .card-quote {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
+    .readout-stage {
+      display: grid;
+      justify-items: end;
+      align-items: center;
+      pointer-events: none;
     }
 
-    .card-price {
-      font-size: 22px;
+    .readout-item {
+      grid-area: 1 / 1;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 9px;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.14s ease;
+      white-space: nowrap;
+    }
+    .readout-item.is-default {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .swatch-lg {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      align-self: baseline;
+      transform: translateY(-1px);
+      flex-shrink: 0;
+    }
+
+    .readout-name {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .readout-price {
+      font-size: 24px;
       font-weight: 700;
       letter-spacing: -0.025em;
       font-variant-numeric: tabular-nums;
       color: var(--ink);
+    }
+
+    .readout-ccy {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-subtle);
+      font-family: var(--font-mono);
     }
 
     .delta-pill {
@@ -264,35 +299,129 @@
     .delta-green { color: var(--green); background: var(--green-bg); }
     .delta-flat { color: var(--flat); background: var(--flat-bg); }
 
-    .curves-pair {
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9.5px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      cursor: pointer;
+      user-select: none;
+      outline: none;
+      transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .swatch {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .overlay-pair {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 18px;
+      gap: 22px;
+      padding-top: 2px;
     }
 
     .curve-pane {
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 6px;
       min-width: 0;
     }
 
+    .curve-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
     .curve-label {
-      font-size: 11.5px;
-      font-weight: 500;
+      font-size: 12px;
+      font-weight: 600;
       color: var(--ink-subtle);
     }
 
-    .curve-blank {
-      height: 76px;
-      border-radius: var(--radius-sm);
-      border: 1px dashed var(--border);
-      background: var(--bg);
-      opacity: 0.55;
+    .curve-scale-tag {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-subtle);
+      opacity: 0.75;
     }
 
+    .series-group {
+      opacity: 0.76;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    .series-line {
+      transition: stroke-width 0.15s ease;
+    }
+    .series-dot {
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    /* Pure-CSS :has() dimming & highlight + dynamic readout switching */
+    .market-board:has([data-series]:hover) .series-group,
+    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .series-group {
+      opacity: 0.12;
+    }
+    .market-board:has([data-series]:hover) .legend-chip,
+    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .legend-chip {
+      opacity: 0.42;
+    }
+    .market-board:has([data-series]:hover) .readout-item.is-default,
+    .market-board:not(:has([data-series]:hover)):has([data-series]:focus) .readout-item.is-default {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    {% for sid in all_series_ids %}
+    .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] {
+      opacity: 1;
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"] .series-line,
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] .series-line {
+      stroke-width: 2.9;
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .series-group[data-series="{{ sid }}"] .series-dot,
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .series-group[data-series="{{ sid }}"] .series-dot {
+      opacity: 1;
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .legend-chip[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .legend-chip[data-series="{{ sid }}"] {
+      opacity: 1;
+      border-color: var(--ink);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+    .market-board:has([data-series="{{ sid }}"]:hover) .readout-item[data-series="{{ sid }}"],
+    .market-board:not(:has([data-series]:hover)):has([data-series="{{ sid }}"]:focus) .readout-item[data-series="{{ sid }}"] {
+      opacity: 1;
+      visibility: visible;
+    }
+    {% endfor %}
+
     /* =========================================================================
-       Personnel Watch (Today Clean Cards + Earlier Native <details>)
+       Personnel Watch (Today Clean Cards + Earlier Native <details> + Rank Tags)
        ========================================================================= */
     .personnel-list {
       background: var(--surface);
@@ -312,9 +441,7 @@
       gap: 10px;
     }
 
-    .badge-region {
-      background: var(--region-bg);
-      color: var(--region-ink);
+    .badge-rank {
       font-size: 11.5px;
       font-weight: 600;
       padding: 2px 8px;
@@ -322,6 +449,11 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
+    .rank-top  { background: #fee2e2; color: #991b1b; }
+    .rank-min  { background: #ffedd5; color: #9a3412; }
+    .rank-vice { background: var(--region-bg); color: var(--region-ink); }
+    .rank-hall { background: #ecfdf5; color: #0f766e; }
+    .rank-div  { background: var(--flat-bg); color: var(--flat); }
 
     .personnel-headline {
       font-size: 15px;
@@ -465,13 +597,16 @@
     .status-error { color: var(--red); font-weight: 600; }
     .mono { font-family: var(--font-mono); font-size: 12px; }
 
-    @media (max-width: 820px) {
-      .market-grid { grid-template-columns: 1fr; }
+    @media (max-width: 780px) {
+      .overlay-pair { grid-template-columns: 1fr; gap: 16px; }
+      .board-head { align-items: flex-start; }
+      .readout-stage { justify-items: start; }
     }
 
     @media (max-width: 560px) {
       .container { padding: 20px 14px 48px; }
-      .curves-pair { grid-template-columns: 1fr; gap: 12px; }
+      .market-board { padding: 16px 14px; }
+      .readout-price { font-size: 20px; }
     }
   </style>
 </head>
@@ -496,39 +631,56 @@
 
     {% for sec in market_sections %}
     <section class="section" id="group-{{ sec.id }}">
-      <h2 class="section-title">{{ sec.name }}</h2>
-      <div class="market-grid">
-        {% for card in sec.cards %}
-        <article class="market-card">
-          <div class="card-head">
-            <span class="card-name">{{ card.name }}</span>
-            <div class="card-quote">
-              <span class="card-price">{{ card.value_fmt }}</span>
+      <div class="market-board">
+        <div class="board-head">
+          <h2 class="board-title">{{ sec.name }}</h2>
+          <div class="readout-stage" aria-live="polite">
+            {% for card in sec.cards %}
+            <div class="readout-item {% if card.is_default %}is-default{% endif %}" data-series="{{ card.id }}">
+              <span class="swatch-lg" style="background: {{ card.color }};"></span>
+              <span class="readout-name">{{ card.name }}</span>
+              <span class="readout-price">{{ card.value_fmt }}</span>
+              {% if card.currency %}
+                <span class="readout-ccy">{{ card.currency }}</span>
+              {% endif %}
               <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
             </div>
+            {% endfor %}
           </div>
+        </div>
 
-          <div class="curves-pair">
-            <div class="curve-pane">
+        <div class="legend-bar">
+          {% for card in sec.cards %}
+          <span class="legend-chip" tabindex="0" data-series="{{ card.id }}">
+            <span class="swatch" style="background: {{ card.color }};"></span>
+            <span>{{ card.name }}</span>
+          </span>
+          {% endfor %}
+        </div>
+
+        <div class="overlay-pair">
+          <div class="curve-pane">
+            <div class="curve-head">
               <span class="curve-label">{{ site.trend_days }}日</span>
-              {% if card.curve_30d_svg %}
-                {{ card.curve_30d_svg | safe }}
-              {% else %}
-                <div class="curve-blank" aria-label="暂无数据"></div>
+              {% if sec.overlay_30d_log %}
+                <span class="curve-scale-tag">对数</span>
               {% endif %}
             </div>
-
-            <div class="curve-pane">
-              <span class="curve-label">{{ site.long_trend_years }}年</span>
-              {% if card.has_5y and card.curve_5y_svg %}
-                {{ card.curve_5y_svg | safe }}
-              {% else %}
-                <div class="curve-blank" aria-label="不足五年留空"></div>
-              {% endif %}
-            </div>
+            {{ sec.overlay_30d_svg | safe }}
           </div>
-        </article>
-        {% endfor %}
+
+          {% if sec.overlay_5y_svg %}
+          <div class="curve-pane">
+            <div class="curve-head">
+              <span class="curve-label">{{ site.long_trend_years }}年</span>
+              {% if sec.overlay_5y_log %}
+                <span class="curve-scale-tag">对数</span>
+              {% endif %}
+            </div>
+            {{ sec.overlay_5y_svg | safe }}
+          </div>
+          {% endif %}
+        </div>
       </div>
     </section>
     {% endfor %}
@@ -545,7 +697,7 @@
         {% for ev in psec.today_events %}
         <article class="personnel-item">
           <div class="personnel-row">
-            <span class="badge-region">{{ ev.sub_region or ev.scope_label }}</span>
+            <span class="badge-rank {{ ev.rank_class }}">{{ ev.rank_label }}</span>
             <a class="personnel-headline" href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
               {% if ev.person_name and ev.person_name != '详见公告' %}
                 {{ ev.person_name }}：{{ ev.title_change }}
@@ -571,7 +723,7 @@
           {% for ev in psec.earlier_events %}
           <li class="earlier-row">
             <span class="earlier-date">{{ (ev.published_date or ev.first_seen_date)[5:] }}</span>
-            <span class="badge-region">{{ ev.sub_region or ev.scope_label }}</span>
+            <span class="badge-rank {{ ev.rank_class }}">{{ ev.rank_label }}</span>
             <a class="earlier-title" href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
               {% if ev.person_name and ev.person_name != '详见公告' %}
                 {{ ev.person_name }}：{{ ev.title_change }}

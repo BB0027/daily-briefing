@@ -1,9 +1,34 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from datetime import datetime
 from html import escape
 
 from ..storage import MetricSeriesPoint
+
+DEFAULT_SERIES_PALETTE: tuple[str, ...] = (
+    "#111827",
+    "#2563eb",
+    "#dc2626",
+    "#16a34a",
+    "#d97706",
+    "#7c3aed",
+    "#0891b2",
+    "#e11d48",
+    "#0284c7",
+    "#65a30d",
+    "#9333ea",
+    "#64748b",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OverlaySeries:
+    series_id: str
+    name: str
+    color: str
+    points: list[MetricSeriesPoint]
 
 
 COLOR_UP_RED = "#b42318"
@@ -447,3 +472,201 @@ def render_trend_chart_svg(
         + "".join(x_parts)
         + "</svg>"
     )
+
+
+def _format_pct_tick(pct: float) -> str:
+    if abs(pct) < 0.5:
+        return "0%"
+    sign = "+" if pct > 0 else ""
+    if abs(pct) >= 1000:
+        return f"{sign}{pct:,.0f}%"
+    return f"{sign}{pct:.0f}%"
+
+
+def _pick_linear_pct_ticks(ymin: float, ymax: float) -> list[float]:
+    span = max(ymax - ymin, 1.0)
+    raw_step = span / 4.0
+    nice_steps = (2.0, 5.0, 10.0, 15.0, 20.0, 25.0, 50.0, 100.0, 200.0, 500.0)
+    step = nice_steps[-1]
+    for s in nice_steps:
+        if s >= raw_step:
+            step = s
+            break
+    start_k = math.ceil(ymin / step)
+    end_k = math.floor(ymax / step)
+    ticks = [k * step for k in range(start_k, end_k + 1)]
+    if 0.0 not in ticks and ymin <= 0.0 <= ymax:
+        ticks.append(0.0)
+    return sorted(set(ticks))
+
+
+def render_overlay_chart_svg(
+    series_list: list[OverlaySeries],
+    *,
+    window_start: str,
+    window_end: str,
+    multi_year: bool = False,
+    width: int = 480,
+    height: int = 215,
+    theme_name: str = "swiss",
+) -> tuple[str, bool]:
+    """Render a multi-series normalized % return overlay SVG with zero-JS hover hooks.
+
+    - X-axis maps real calendar dates across [window_start, window_end]; assets with <5y history
+      leave earlier dates blank and plot proportionally on the right.
+    - Y-axis normalizes each series to 0% at its first visible trading day in the window.
+    - Switches to logarithmic return scale when a multi-year board includes >150% multi-baggers
+      so indices remain crisp and readable alongside high-growth stocks.
+    Returns (svg_html, used_log_scale).
+    """
+    palette = get_svg_theme(theme_name)
+    valid_series: list[tuple[OverlaySeries, float, list[MetricSeriesPoint]]] = []
+    all_ratios: list[float] = []
+
+    for s in series_list:
+        pts = [p for p in s.points if p.value > 0]
+        if not pts:
+            continue
+        base = pts[0].value
+        for p in pts:
+            all_ratios.append(p.value / base)
+        valid_series.append((s, base, pts))
+
+    if not valid_series:
+        return (
+            render_sparkline_svg([], width=width, height=height, label="暂无走势数据", theme_name=theme_name),
+            False,
+        )
+
+    max_pct = (max(all_ratios) - 1.0) * 100.0
+    use_log = multi_year and max_pct > 150.0
+
+    def to_y_space(ratio: float) -> float:
+        if use_log:
+            return math.log(max(ratio, 0.05))
+        return (ratio - 1.0) * 100.0
+
+    y_vals = [to_y_space(r) for r in all_ratios]
+    raw_ymin = min(min(y_vals), 0.0)
+    raw_ymax = max(max(y_vals), 0.0)
+    y_span = raw_ymax - raw_ymin
+    y_pad = max(y_span * 0.09, 0.08 if use_log else 2.5)
+    ymin = raw_ymin - y_pad
+    ymax = raw_ymax + y_pad
+
+    pad_left = 46.0
+    pad_right = 12.0
+    pad_top = 12.0
+    pad_bottom = 24.0
+    plot_w = width - pad_left - pad_right
+    plot_h = height - pad_top - pad_bottom
+
+    def map_y(yv: float) -> float:
+        ratio = (yv - ymin) / max(ymax - ymin, 1e-9)
+        return pad_top + plot_h * (1.0 - ratio)
+
+    # Pick clean non-overlapping horizontal gridlines (always keep 0% anchor)
+    if use_log:
+        candidate_pcts = [-75.0, -50.0, 0.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 3000.0]
+        in_range = [p for p in candidate_pcts if ymin <= to_y_space(1.0 + p / 100.0) <= ymax]
+    else:
+        in_range = _pick_linear_pct_ticks(ymin, ymax)
+
+    # Prioritize 0%, then highest/lowest, keeping >= 24px vertical spacing
+    selected_ticks: list[tuple[float, float]] = []
+    prioritized = sorted(in_range, key=lambda p: (0 if abs(p) < 0.5 else 1, -abs(p)))
+    for pct in prioritized:
+        py = map_y(to_y_space(1.0 + pct / 100.0))
+        if all(abs(py - existing_y) >= 24.0 for _, existing_y in selected_ticks):
+            selected_ticks.append((pct, py))
+    selected_ticks.sort(key=lambda t: t[1])
+
+    grid_parts: list[str] = []
+    for pct, py in selected_ticks:
+        is_zero = abs(pct) < 0.5
+        stroke = palette.axis_line if is_zero else palette.grid
+        dash = ' stroke-dasharray="3 3"' if is_zero else ""
+        grid_parts.append(
+            f'<line x1="{pad_left:.1f}" y1="{py:.1f}" x2="{width - pad_right:.1f}" y2="{py:.1f}" '
+            f'stroke="{stroke}" stroke-width="1"{dash} />'
+            f'<text x="{pad_left - 7:.1f}" y="{py + 3.5:.1f}" text-anchor="end" '
+            f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+            f"{escape(_format_pct_tick(pct))}</text>"
+        )
+
+    axis_start_dt = datetime.strptime(window_start, "%Y-%m-%d")
+    axis_end_dt = datetime.strptime(window_end, "%Y-%m-%d")
+    total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
+    mid_dt = axis_start_dt + (axis_end_dt - axis_start_dt) / 2
+
+    start_lbl = window_start[:4] if multi_year else window_start[5:]
+    mid_lbl = mid_dt.strftime("%Y") if multi_year else mid_dt.strftime("%m-%d")
+    end_lbl = window_end[:4] if multi_year else window_end[5:]
+    baseline_y = pad_top + plot_h
+
+    x_axis_parts = [
+        f'<line x1="{pad_left:.1f}" y1="{baseline_y:.1f}" x2="{width - pad_right:.1f}" y2="{baseline_y:.1f}" '
+        f'stroke="{palette.axis_line}" stroke-width="1" />',
+        f'<text x="{pad_left:.1f}" y="{height - 5:.1f}" text-anchor="start" '
+        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        f"{escape(start_lbl)}</text>",
+        f'<text x="{pad_left + plot_w * 0.5:.1f}" y="{height - 5:.1f}" text-anchor="middle" '
+        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        f"{escape(mid_lbl)}</text>",
+        f'<text x="{width - pad_right:.1f}" y="{height - 5:.1f}" text-anchor="end" '
+        f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
+        f"{escape(end_lbl)}</text>",
+    ]
+
+    series_groups: list[str] = []
+    for s, base, full_pts in valid_series:
+        plot_pts = _downsample_series(full_pts, max_points=120)
+        coords: list[tuple[float, float]] = []
+        for p in plot_pts:
+            p_dt = datetime.strptime(p.date, "%Y-%m-%d")
+            x_ratio = max(0.0, min(1.0, (p_dt - axis_start_dt).days / total_span_days))
+            x = pad_left + plot_w * x_ratio
+            y = map_y(to_y_space(p.value / base))
+            coords.append((x, y))
+
+        end_pct = (full_pts[-1].value / base - 1.0) * 100.0
+        sign = "+" if end_pct > 0 else ""
+        tip = escape(
+            f"{s.name} ({full_pts[0].date} ~ {full_pts[-1].date}) 区间 {sign}{end_pct:.1f}%"
+        )
+        sid = escape(s.series_id)
+        col = escape(s.color)
+        last_x, last_y = coords[-1]
+
+        if len(coords) >= 2:
+            line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+            poly_markup = (
+                f'<polyline class="series-hit" points="{line_pts}" fill="none" '
+                f'stroke="transparent" stroke-width="9" pointer-events="stroke" />'
+                f'<polyline class="series-line" points="{line_pts}" fill="none" stroke="{col}" '
+                f'stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />'
+            )
+        else:
+            poly_markup = ""
+
+        series_groups.append(
+            f'<g class="series-group" data-series="{sid}">'
+            f"<title>{tip}</title>"
+            f"{poly_markup}"
+            f'<circle class="series-dot" cx="{last_x:.1f}" cy="{last_y:.1f}" r="3.4" '
+            f'fill="{col}" stroke="{palette.dot_halo}" stroke-width="1.5" />'
+            f"</g>"
+        )
+
+    svg_label = escape("5年期归一化走势叠加" if multi_year else "30日归一化走势叠加")
+    svg = (
+        f'<svg class="overlay-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+        f'width="100%" role="img" aria-label="{svg_label}" '
+        f'style="display:block;width:100%;height:auto;">'
+        + "".join(grid_parts)
+        + "".join(x_axis_parts)
+        + "".join(series_groups)
+        + "</svg>"
+    )
+    return svg, use_log
+

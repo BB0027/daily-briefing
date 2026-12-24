@@ -15,9 +15,11 @@ RANK_ORDER = {
     "副部级": 70,
     "正厅级": 60,
     "副厅级": 50,
+    "厅局级": 50,
     "厅级": 50,
     "正处级": 40,
     "副处级": 30,
+    "厅处级": 30,
     "处级": 30,
     "科级及以下": 10,
     "待确认": 0,
@@ -167,6 +169,96 @@ def _detect_sub_region(article: RawArticle) -> str:
     return "全国省部级"
 
 
+STANDARD_RANKS = (
+    "正国级",
+    "副国级",
+    "正部级",
+    "副部级",
+    "正厅级",
+    "副厅级",
+    "厅局级",
+    "正处级",
+    "副处级",
+    "处级",
+)
+
+MINISTERIAL_FULL_KEYWORDS = (
+    "省委书记",
+    "市委书记",  # checked with municipality guard
+    "省长",
+    "省政协主席",
+    "省政协党组书记",
+    "市政协党组书记",  # checked with municipality guard
+    "省人大常委会主任",
+)
+
+MUNICIPALITIES = ("北京", "上海", "天津", "重庆")
+
+
+def normalize_rank_label(
+    rank_level: str,
+    *,
+    headline: str = "",
+    title_change: str = "",
+    scope: str = "",
+) -> str:
+    """Normalize verbose or legacy rank strings into crisp standard Chinese administrative grades."""
+    raw = (rank_level or "").strip()
+    ctx = f"{headline} {title_change}"
+
+    # Upgrade explicit top national ranks
+    if any(k in ctx for k in ("国家主席", "国务院总理", "中共中央总书记", "政治局常委", "全国人大常委会委员长", "全国政协主席", "中央军委主席")):
+        return "正国级"
+    if any(k in ctx for k in ("国家副主席", "国务院副总理", "国务委员", "政治局委员", "中央书记处书记", "全国人大常委会副委员长", "全国政协副主席", "中央军委副主席", "最高人民法院院长", "最高人民检察院检察长", "国家监察委员会主任")):
+        return "副国级"
+
+    # Municipality full-ministerial leadership check (e.g., 北京市政协党组书记 / 北京市委书记)
+    if any(m in ctx for m in MUNICIPALITIES) and any(
+        k in ctx for k in ("市委书记", "市长", "市政协主席", "市政协党组书记", "市人大常委会主任")
+    ) and "副" not in title_change:
+        return "正部级"
+
+    if raw in STANDARD_RANKS:
+        return raw
+
+    # Map verbose/legacy strings cleanly
+    if "正国" in raw:
+        return "正国级"
+    if "副国" in raw:
+        return "副国级"
+    if "正部" in raw:
+        return "正部级"
+    if "省部" in raw or "副部" in raw or "中管" in raw:
+        if any(k in ctx for k in ("省委书记", "省长", "省政协主席", "省政协党组书记", "省人大常委会主任")) and "副省长" not in ctx and "副书记" not in ctx:
+            return "正部级"
+        return "副部级"
+    if "正厅" in raw:
+        return "正厅级"
+    if "副厅" in raw:
+        return "副厅级"
+    if "厅" in raw:
+        return "厅局级"
+    if "正处" in raw:
+        return "正处级"
+    if "副处" in raw:
+        return "副处级"
+    if "处" in raw:
+        if "省人民政府任免" in ctx or "省政府" in ctx:
+            return "厅局级"
+        return "处级"
+
+    # Fallback inference from context / scope
+    if "全国人民代表大会常务委员会任免" in ctx or "全国人大常委会" in ctx:
+        return "副部级"
+    if "省人民政府任免" in ctx or "省政府最新人事任免" in ctx:
+        return "厅局级"
+    if scope == "national_vice_ministerial":
+        return "副部级"
+    if scope == "hunan_local":
+        return "厅处级"
+    return "待确认"
+
+
 def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> tuple[str, bool]:
     text = f"{article.title}\n{article.body_text[:1200]}"
     min_score = _rank_score(source.min_rank)
@@ -184,9 +276,11 @@ def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> 
 
     # Source-specific strong signals
     if source.id == "ce_sbj":
-        return "省部级/副部级+", True
+        rank = normalize_rank_label("省部级/副部级+", headline=article.title, scope=source.scope)
+        return rank, True
     if source.id == "ce_zyrm" and ("国务院任免" in text or "部" in article.title or "局" in article.title):
-        return "省部级/中管", True
+        rank = normalize_rank_label("省部级/中管", headline=article.title, scope=source.scope)
+        return rank, True
 
     if any(kw in text for kw in VICE_MINISTERIAL_KEYWORDS):
         # Avoid falsely tagging prefecture-level 市委书记 as vice-ministerial unless deputy-provincial/municipality
@@ -200,20 +294,20 @@ def _infer_rank_by_rules(article: RawArticle, source: PersonnelSourceConfig) -> 
         ):
             rank = "正厅级"
         else:
-            rank = "副部级及以上"
+            rank = normalize_rank_label("副部级及以上", headline=article.title, scope=source.scope)
         return rank, _rank_score(rank) >= min_score
 
     if any(kw in text for kw in PROVINCIAL_HALL_KEYWORDS):
-        rank = "厅级"
+        rank = "厅局级"
         return rank, _rank_score(rank) >= min_score
 
     if any(kw in text for kw in DIVISION_KEYWORDS):
-        rank = "处级及以上"
+        rank = normalize_rank_label("处级及以上", headline=article.title, scope=source.scope)
         return rank, _rank_score(rank) >= min_score
 
-    # If from a dedicated Hunan/Liuyang official portal with任免/公示, keep as 待确认
+    # If from a dedicated Hunan/Liuyang official portal with 任免/公示, keep as 厅处级
     if source.scope == "hunan_local" and any(k in article.title for k in ("任免", "任前公示", "干部调整")):
-        return "待确认（官方任免）", True
+        return normalize_rank_label("待确认", headline=article.title, scope=source.scope), True
 
     return "待确认", min_score <= 0
 
@@ -325,7 +419,14 @@ def extract_personnel_with_ai(
         for ev in raw_events[:5]:
             if not isinstance(ev, dict):
                 continue
-            rank = str(ev.get("rank_level") or "待确认").strip()
+            raw_rank = str(ev.get("rank_level") or "待确认").strip()
+            t_change = str(ev.get("title_change") or article.title).strip()[:100]
+            rank = normalize_rank_label(
+                raw_rank,
+                headline=article.title,
+                title_change=t_change,
+                scope=source.scope,
+            ) if raw_rank != "科级及以下" else "科级及以下"
             ai_meets = bool(ev.get("meets_threshold", False))
             # Guardrail: trust explicit rank score if clearly below threshold
             score = _rank_score(rank)
@@ -341,7 +442,7 @@ def extract_personnel_with_ai(
                     published_date=pub_date or article.published_date,
                     person_name=str(ev.get("person_name") or "详见公告").strip(),
                     organization=str(ev.get("organization") or source.scope_label).strip(),
-                    title_change=str(ev.get("title_change") or article.title).strip()[:100],
+                    title_change=t_change,
                     rank_level=rank,
                     meets_threshold=meets,
                     headline=article.title,

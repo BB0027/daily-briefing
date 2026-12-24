@@ -72,10 +72,14 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "<script" not in archive_day_html.lower()
     assert "<script" not in archive_idx_html.lower()
 
-    # Contains inline SVG curves, real content, and 5-year axis spanning 2021..2026
+    # Contains inline SVG overlay curves, dynamic readout switch CSS, rank badges, and 5-year axis 2021..2026
     assert "<svg" in index_html
-    assert "英伟达 NVIDIA" in index_html
+    assert "英伟达" in index_html
     assert "测试干部" in index_html
+    assert "badge-rank" in index_html
+    assert "副部级" in index_html
+    assert "readout-stage" in index_html
+    assert ':has([data-series="nvda"]:hover)' in index_html
     assert ">2021<" in index_html
     assert ">2026<" in index_html
     assert "<nav" not in index_html.lower()

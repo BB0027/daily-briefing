@@ -63,3 +63,13 @@ def test_rule_extractor_identifies_vice_ministerial_and_filters_grassroots() -> 
     assert len(recs3) == 1
     assert recs3[0].rank_level == "副国级"
     assert recs3[0].meets_threshold is True
+
+
+def test_normalize_rank_label() -> None:
+    from daily_briefing.ai.processors import normalize_rank_label
+
+    assert normalize_rank_label("省部级/副部级+", headline="马正勇、柳森同志任中共四川省委常委") == "副部级"
+    assert normalize_rank_label("副部级", headline="邢善萍任北京市政协党组书记", title_change="任北京市政协党组书记") == "正部级"
+    assert normalize_rank_label("处级及以上", headline="湖南省人民政府任免工作人员") == "厅局级"
+    assert normalize_rank_label("副部级", headline="全国人大常委会任命国务院总理") == "正国级"
+

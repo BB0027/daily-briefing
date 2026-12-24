@@ -137,10 +137,24 @@ def fetch_market_item(
                 if pts:
                     best_yf_pts = pts
                     best_yf_sym = sym
-                    # If we got multi-row history (or don't have a Tencent mirror), return immediately
+                    # If we got multi-row history (or don't have a Tencent mirror), supplement newer CN/HK trailing closes when available
                     if len(pts) > 5 or not item.tencent_symbol:
+                        merged_pts = pts
+                        fetcher_used = "yfinance"
+                        if item.tencent_symbol and pts:
+                            try:
+                                tc_recent = _fetch_tencent_kline(item.tencent_symbol, years=1)
+                                if tc_recent and tc_recent[-1][0] > pts[-1][0]:
+                                    merged_map = dict(pts)
+                                    for d_str, val in tc_recent:
+                                        if d_str > pts[-1][0]:
+                                            merged_map[d_str] = val
+                                    merged_pts = sorted(merged_map.items(), key=lambda p: p[0])
+                                    fetcher_used = "yfinance+tencent"
+                            except Exception:
+                                pass
                         fallback_prev = None
-                        if len(pts) == 1:
+                        if len(merged_pts) == 1:
                             try:
                                 info = yf.Ticker(sym).info or {}
                                 pc = info.get("previousClose") or info.get("regularMarketPreviousClose")
@@ -151,8 +165,8 @@ def fetch_market_item(
                         return _build_success_result(
                             item.id,
                             sym,
-                            pts,
-                            fetcher_used="yfinance",
+                            merged_pts,
+                            fetcher_used=fetcher_used,
                             start_mono=start,
                             fallback_prev=fallback_prev,
                         )

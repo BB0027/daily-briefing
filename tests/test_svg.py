@@ -82,3 +82,46 @@ def test_compact_curve_proportional_five_year_axis() -> None:
     first_x = float(match.group(1))
     assert first_x > 200.0, f"Expected short-history curve near right end of 5Y axis, got x={first_x}"
 
+
+def test_overlay_chart_log_scale_and_proportional_short_series() -> None:
+    import re
+    from daily_briefing.charts.svg import OverlaySeries, render_overlay_chart_svg
+
+    long_series = OverlaySeries(
+        series_id="mu",
+        name="美光科技",
+        color="#7c3aed",
+        points=[
+            MetricSeriesPoint(date="2021-12-24", value=100.0),
+            MetricSeriesPoint(date="2024-06-01", value=250.0),
+            MetricSeriesPoint(date="2026-12-24", value=820.0),
+        ],
+    )
+    short_series = OverlaySeries(
+        series_id="ant",
+        name="Anthropic",
+        color="#d97706",
+        points=[
+            MetricSeriesPoint(date="2026-11-19", value=100.0),
+            MetricSeriesPoint(date="2026-12-24", value=160.0),
+        ],
+    )
+    svg, used_log = render_overlay_chart_svg(
+        [long_series, short_series],
+        window_start="2021-12-24",
+        window_end="2026-12-24",
+        multi_year=True,
+        width=480,
+        height=215,
+        theme_name="swiss",
+    )
+    assert used_log is True
+    assert 'data-series="mu"' in svg
+    assert 'data-series="ant"' in svg
+    assert ">2021<" in svg and ">2026<" in svg
+    # Verify short series starts near right edge (>400 out of 480)
+    m = re.search(r'data-series="ant".*?<polyline class="series-line" points="([0-9.]+),', svg, re.S)
+    assert m is not None
+    assert float(m.group(1)) > 400.0
+
+

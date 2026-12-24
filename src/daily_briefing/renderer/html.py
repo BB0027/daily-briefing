@@ -6,11 +6,14 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from ..ai.processors import normalize_rank_label
 from ..charts.svg import (
+    DEFAULT_SERIES_PALETTE,
+    OverlaySeries,
     format_number,
     pick_trend_color,
     render_compact_curve_svg,
-    render_sparkline_svg,
+    render_overlay_chart_svg,
 )
 from ..config import AppConfig
 from ..storage import BriefingStorage
@@ -38,6 +41,18 @@ def _delta_css_class(change_pct: float | None, *, up_color: str = "red") -> str:
     return "delta-red" if is_up else "delta-green"
 
 
+def _rank_css_class(rank_label: str) -> str:
+    if rank_label in ("正国级", "副国级"):
+        return "rank-top"
+    if rank_label == "正部级":
+        return "rank-min"
+    if rank_label == "副部级":
+        return "rank-vice"
+    if rank_label in ("正厅级", "副厅级", "厅局级"):
+        return "rank-hall"
+    return "rank-div"
+
+
 def build_view_context(
     config: AppConfig,
     storage: BriefingStorage,
@@ -63,11 +78,17 @@ def build_view_context(
     win_5y_start = (dt - timedelta(days=long_calendar_days)).strftime("%Y-%m-%d")
 
     market_sections: list[dict[str, Any]] = []
+    all_series_ids: list[str] = []
     total_metrics_ok = 0
 
     for group in config.market_groups:
         cards: list[dict[str, Any]] = []
-        for item in group.items:
+        overlay_30d_inputs: list[OverlaySeries] = []
+        overlay_5y_inputs: list[OverlaySeries] = []
+        default_assigned = False
+
+        for idx, item in enumerate(group.items):
+            series_color = item.color or DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
             series_30d, _ = storage.get_metric_series_by_window(
                 item.id,
                 end_date=briefing_date,
@@ -83,39 +104,18 @@ def build_view_context(
             latest = series_30d[-1] if series_30d else storage.get_latest_metric_on_or_before(item.id, briefing_date)
             if latest is not None:
                 total_metrics_ok += 1
-                pct_30d: float | None = None
-                if len(series_30d) >= 2 and series_30d[0].value != 0:
-                    pct_30d = ((series_30d[-1].value - series_30d[0].value) / series_30d[0].value) * 100.0
+                is_default = not default_assigned
+                default_assigned = True
+                if item.id not in all_series_ids:
+                    all_series_ids.append(item.id)
 
-                pct_5y: float | None = None
-                if len(series_5y) >= 2 and series_5y[0].value != 0:
-                    pct_5y = ((series_5y[-1].value - series_5y[0].value) / series_5y[0].value) * 100.0
-
-                curve_30d_svg = render_compact_curve_svg(
-                    series_30d if series_30d else [latest],
-                    color=pick_trend_color(
-                        pct_30d if pct_30d is not None else latest.change_pct,
-                        up_color=up_color,
-                        theme_name=theme_name,
-                    ),
-                    label=f"{item.name} 近{trend_days}日",
-                    multi_year=False,
-                    window_start=win_30d_start,
-                    window_end=briefing_date,
-                    theme_name=theme_name,
+                pts_30d = series_30d if series_30d else [latest]
+                pts_5y = series_5y if series_5y else [latest]
+                overlay_30d_inputs.append(
+                    OverlaySeries(series_id=item.id, name=item.name, color=series_color, points=pts_30d)
                 )
-                curve_5y_svg = render_compact_curve_svg(
-                    series_5y if series_5y else [latest],
-                    color=pick_trend_color(
-                        pct_5y if pct_5y is not None else latest.change_pct,
-                        up_color=up_color,
-                        theme_name=theme_name,
-                    ),
-                    label=f"{item.name} 近{long_years}年",
-                    multi_year=True,
-                    window_start=win_5y_start,
-                    window_end=briefing_date,
-                    theme_name=theme_name,
+                overlay_5y_inputs.append(
+                    OverlaySeries(series_id=item.id, name=item.name, color=series_color, points=pts_5y)
                 )
 
                 cards.append(
@@ -126,6 +126,8 @@ def build_view_context(
                         "market_tag": item.market_tag,
                         "currency": item.currency,
                         "unit": item.unit,
+                        "color": series_color,
+                        "is_default": is_default,
                         "has_data": True,
                         "value_fmt": format_number(latest.value),
                         "change_abs_fmt": _format_signed(latest.change_abs),
@@ -133,13 +135,13 @@ def build_view_context(
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                         "trade_date": latest.trade_date or latest.date,
                         "is_stale": (latest.date < briefing_date),
-                        "curve_30d_svg": curve_30d_svg,
                         "has_5y": bool(series_5y),
                         "has_full_5y": has_full_5y,
-                        "curve_5y_svg": curve_5y_svg,
                     }
                 )
             else:
+                if item.id not in all_series_ids:
+                    all_series_ids.append(item.id)
                 cards.append(
                     {
                         "id": item.id,
@@ -148,6 +150,8 @@ def build_view_context(
                         "market_tag": item.market_tag,
                         "currency": item.currency,
                         "unit": item.unit,
+                        "color": series_color,
+                        "is_default": False,
                         "has_data": False,
                         "value_fmt": "暂无数据",
                         "change_abs_fmt": "—",
@@ -155,11 +159,32 @@ def build_view_context(
                         "delta_class": "delta-flat",
                         "trade_date": "—",
                         "is_stale": True,
-                        "curve_30d_svg": "",
                         "has_5y": False,
-                        "curve_5y_svg": "",
+                        "has_full_5y": False,
                     }
                 )
+
+        if cards and not default_assigned:
+            cards[0]["is_default"] = True
+
+        overlay_30d_svg, overlay_30d_log = render_overlay_chart_svg(
+            overlay_30d_inputs,
+            window_start=win_30d_start,
+            window_end=briefing_date,
+            multi_year=False,
+            width=480,
+            height=215,
+            theme_name=theme_name,
+        )
+        overlay_5y_svg, overlay_5y_log = render_overlay_chart_svg(
+            overlay_5y_inputs,
+            window_start=win_5y_start,
+            window_end=briefing_date,
+            multi_year=True,
+            width=480,
+            height=215,
+            theme_name=theme_name,
+        )
 
         market_sections.append(
             {
@@ -168,6 +193,10 @@ def build_view_context(
                 "description": group.description,
                 "note": group.note,
                 "cards": cards,
+                "overlay_30d_svg": overlay_30d_svg,
+                "overlay_30d_log": overlay_30d_log,
+                "overlay_5y_svg": overlay_5y_svg,
+                "overlay_5y_log": overlay_5y_log,
             }
         )
 
@@ -175,12 +204,16 @@ def build_view_context(
     enabled_custom = [cm for cm in config.custom_metrics if cm.enabled]
     if enabled_custom:
         custom_cards: list[dict[str, Any]] = []
-        for cm in enabled_custom:
+        custom_overlay: list[OverlaySeries] = []
+        for idx, cm in enumerate(enabled_custom):
             series = storage.get_metric_series(cm.id, end_date=briefing_date, limit_days=trend_days)
             latest = series[-1] if series else None
             if latest is not None:
                 total_metrics_ok += 1
-                color = pick_trend_color(latest.change_pct, up_color=up_color, theme_name=theme_name)
+                col = DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
+                if cm.id not in all_series_ids:
+                    all_series_ids.append(cm.id)
+                custom_overlay.append(OverlaySeries(series_id=cm.id, name=cm.name, color=col, points=series))
                 custom_cards.append(
                     {
                         "id": cm.id,
@@ -189,6 +222,8 @@ def build_view_context(
                         "market_tag": cm.group_name,
                         "currency": cm.currency,
                         "unit": cm.unit,
+                        "color": col,
+                        "is_default": len(custom_cards) == 0,
                         "has_data": True,
                         "value_fmt": format_number(latest.value),
                         "change_abs_fmt": _format_signed(latest.change_abs),
@@ -196,14 +231,18 @@ def build_view_context(
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                         "trade_date": latest.date,
                         "is_stale": (latest.date < briefing_date),
-                        "curve_30d_svg": render_compact_curve_svg(
-                            series, color=color, label=cm.name, theme_name=theme_name
-                        ),
-                        "has_5y": False,
-                        "curve_5y_svg": "",
                     }
                 )
         if custom_cards:
+            c30_svg, c30_log = render_overlay_chart_svg(
+                custom_overlay,
+                window_start=win_30d_start,
+                window_end=briefing_date,
+                multi_year=False,
+                width=480,
+                height=215,
+                theme_name=theme_name,
+            )
             market_sections.append(
                 {
                     "id": "custom_metrics",
@@ -211,10 +250,14 @@ def build_view_context(
                     "description": "",
                     "note": "",
                     "cards": custom_cards,
+                    "overlay_30d_svg": c30_svg,
+                    "overlay_30d_log": c30_log,
+                    "overlay_5y_svg": "",
+                    "overlay_5y_log": False,
                 }
             )
 
-    # Personnel sections: split strictly into today vs earlier (collapsed)
+    # Personnel sections: split strictly into today vs earlier (collapsed), tagged by administrative rank
     personnel_sections: list[dict[str, Any]] = []
     today_personnel_total = 0
     earlier_personnel_total = 0
@@ -232,6 +275,14 @@ def build_view_context(
             pub = ev.get("published_date")
             is_today = (pub == briefing_date) if pub else (ev.get("first_seen_date") == briefing_date)
             ev["is_today"] = is_today
+            rank_label = normalize_rank_label(
+                ev.get("rank_level") or "",
+                headline=ev.get("headline") or "",
+                title_change=ev.get("title_change") or "",
+                scope=scope_key,
+            )
+            ev["rank_label"] = rank_label
+            ev["rank_class"] = _rank_css_class(rank_label)
             if is_today:
                 today_events.append(ev)
             else:
@@ -278,6 +329,7 @@ def build_view_context(
         "ai_enabled": config.ai.enabled,
         "ai_model": config.ai.model if config.ai.enabled else "规则模式（未配置 AI_API_KEY）",
         "market_sections": market_sections,
+        "all_series_ids": all_series_ids,
         "personnel_sections": personnel_sections,
         "run_logs": run_logs,
         "summary_stats": {
