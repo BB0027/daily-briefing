@@ -86,6 +86,18 @@ def _format_market_cap_usd(cap_usd: float | None) -> str:
     return f"{yi:.1f} 亿"
 
 
+def _format_market_cap_usd_tight(cap_usd: float | None) -> str:
+    """Compact no-space USD market cap string for range expressions (e.g. 2.86万亿–5.74万亿)."""
+    if cap_usd is None or cap_usd <= 0:
+        return ""
+    yi = cap_usd / 1e8
+    if yi >= 10_000:
+        return f"{yi / 10_000:.2f}万亿"
+    if yi >= 100:
+        return f"{yi:,.0f}亿"
+    return f"{yi:.1f}亿"
+
+
 def _compute_relative_strength(
     stock_pts: list[MetricSeriesPoint],
     bench_pts: list[MetricSeriesPoint],
@@ -223,6 +235,7 @@ def build_view_context(
         cards: list[dict[str, Any]] = []
         overlay_5y_inputs: list[OverlaySeries] = []
         default_assigned = False
+        is_mcap_board = group.id == "stocks" and any(market_caps.get(it.id) for it in group.items)
 
         loaded_series: list[tuple[Any, str, list[MetricSeriesPoint], list[MetricSeriesPoint], bool, MetricSeriesPoint | None]] = []
         for idx, item in enumerate(group.items):
@@ -256,15 +269,50 @@ def build_view_context(
 
                 pts_30d = series_30d if series_30d else [latest]
                 pts_5y = series_5y if series_5y else [latest]
-                overlay_5y_inputs.append(
-                    OverlaySeries(
-                        series_id=item.id,
-                        name=item.name,
-                        color=series_color,
-                        points=pts_5y,
-                        is_index=item.is_index,
+
+                cap_usd_latest = market_caps.get(item.id)
+                cap_on_date: float | None = None
+                cap_pts_5y: list[MetricSeriesPoint] = []
+                if cap_usd_latest and cap_usd_latest > 0:
+                    global_latest = storage.get_latest_metric_on_or_before(item.id, "9999-12-31")
+                    ref_price = (
+                        global_latest.value
+                        if (global_latest is not None and global_latest.value > 0)
+                        else latest.value
                     )
-                )
+                    if ref_price > 0:
+                        cap_on_date = cap_usd_latest * (latest.value / ref_price)
+                        if is_mcap_board:
+                            cap_pts_5y = [
+                                MetricSeriesPoint(
+                                    date=p.date,
+                                    value=(cap_usd_latest * (p.value / ref_price)) / 1e12,
+                                )
+                                for p in pts_5y
+                                if p.value > 0
+                            ]
+
+                if is_mcap_board:
+                    if cap_pts_5y:
+                        overlay_5y_inputs.append(
+                            OverlaySeries(
+                                series_id=item.id,
+                                name=item.name,
+                                color=series_color,
+                                points=cap_pts_5y,
+                                is_index=False,
+                            )
+                        )
+                else:
+                    overlay_5y_inputs.append(
+                        OverlaySeries(
+                            series_id=item.id,
+                            name=item.name,
+                            color=series_color,
+                            points=pts_5y,
+                            is_index=item.is_index,
+                        )
+                    )
 
                 pct_30d: float | None = None
                 if len(pts_30d) >= 2 and pts_30d[0].value > 0:
@@ -283,12 +331,19 @@ def build_view_context(
                     theme_name=theme_name,
                 )
 
-                # Absolute 5-year (or since-IPO) high/low range
-                vals_5y = [p.value for p in pts_5y]
+                # Absolute 1-year (or since-IPO) high/low range
                 range_prefix = f"{long_years}年" if has_full_5y else "上市来"
-                range_5y_fmt = f"{range_prefix} {compact_price(min(vals_5y))}–{compact_price(max(vals_5y))}"
+                if is_mcap_board and cap_pts_5y:
+                    cap_vals_usd = [p.value * 1e12 for p in cap_pts_5y]
+                    range_5y_fmt = (
+                        f"{range_prefix} "
+                        f"{_format_market_cap_usd_tight(min(cap_vals_usd))}–{_format_market_cap_usd_tight(max(cap_vals_usd))}"
+                    )
+                else:
+                    vals_5y = [p.value for p in pts_5y]
+                    range_5y_fmt = f"{range_prefix} {compact_price(min(vals_5y))}–{compact_price(max(vals_5y))}"
 
-                # Relative strength vs home benchmark (or 5y total return for anchor benchmarks)
+                # Relative strength vs home benchmark (or 1y total return for indices & gold)
                 bench_id, bench_short = _pick_home_benchmark(item.id, group.id, item.currency)
                 bench_series_5y = global_benchmarks.get(bench_id, []) if bench_id else []
                 if bench_series_5y:
@@ -302,16 +357,15 @@ def build_view_context(
                 else:
                     rs_label, rs_class = "", "rs-flat"
 
-                cap_usd = market_caps.get(item.id)
-                cap_fmt = _format_market_cap_usd(cap_usd)
-                if cap_usd and not item.is_index:
+                cap_fmt = _format_market_cap_usd(cap_on_date)
+                if cap_on_date and not item.is_index:
                     market_cap_rows.append(
                         {
                             "id": item.id,
                             "name": item.name,
                             "color": series_color,
                             "region_tag": _short_region_tag(item.market_tag, item.currency),
-                            "cap_usd": cap_usd,
+                            "cap_usd": cap_on_date,
                             "cap_fmt": cap_fmt,
                             "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
                             "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
@@ -320,20 +374,29 @@ def build_view_context(
                         }
                     )
 
+                if is_mcap_board and cap_fmt:
+                    headline_value = cap_fmt
+                    headline_ccy = "美元"
+                    sub_extra = f"股价 {format_number(latest.value)} {item.currency}".strip()
+                else:
+                    headline_value = format_number(latest.value)
+                    headline_ccy = item.currency
+                    sub_extra = f"市值 {cap_fmt}美元" if cap_fmt else ""
+
                 cards.append(
                     {
                         "id": item.id,
                         "name": item.name,
                         "symbol": item.symbol,
                         "market_tag": item.market_tag,
-                        "currency": item.currency,
+                        "currency": headline_ccy,
                         "unit": item.unit,
                         "color": series_color,
                         "is_index": item.is_index,
                         "use_dash": bool(item.is_index and has_mixed_kinds),
                         "is_default": is_default,
                         "has_data": True,
-                        "value_fmt": format_number(latest.value),
+                        "value_fmt": headline_value,
                         "change_abs_fmt": _format_signed(latest.change_abs),
                         "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
@@ -342,7 +405,7 @@ def build_view_context(
                         "range_5y_fmt": range_5y_fmt,
                         "rs_label": rs_label,
                         "rs_class": rs_class,
-                        "market_cap_fmt": f"市值 {cap_fmt}美元" if cap_fmt else "",
+                        "market_cap_fmt": sub_extra,
                         "curve_30d_svg": curve_30d_svg,
                         "trade_date": latest.trade_date or latest.date,
                         "is_stale": (latest.date < briefing_date),
@@ -403,6 +466,8 @@ def build_view_context(
             multi_year=True,
             width=960,
             height=280,
+            value_mode="market_cap" if is_mcap_board else "pct_change",
+            allow_log=False,
             theme_name=theme_name,
         )
 
@@ -416,7 +481,7 @@ def build_view_context(
                 "legend_groups": legend_groups,
                 "overlay_5y_svg": overlay_5y_svg,
                 "overlay_5y_log": overlay_5y_log,
-                "scale_tag": "对数" if overlay_5y_log else "",
+                "scale_tag": "美元市值" if is_mcap_board else "",
                 "loupe_label": f"近{trend_days}日",
             }
         )

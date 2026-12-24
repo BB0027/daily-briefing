@@ -594,15 +594,40 @@ def _format_raw_tick(val: float, *, unit_suffix: str = "%", step: float = 1.0, s
     return f"{sign}{val:.0f}{unit_suffix}"
 
 
+def _format_market_cap_tick(trillions: float) -> str:
+    """Format a USD market cap tick (input in Trillions USD) cleanly in 亿 / 万亿."""
+    if abs(trillions) < 1e-6:
+        return "0"
+    if trillions >= 1.0 - 1e-6:
+        if abs(trillions - round(trillions)) < 0.05:
+            return f"{trillions:.0f}万亿"
+        return f"{trillions:.1f}万亿"
+    yi = trillions * 10_000.0
+    if yi >= 100:
+        return f"{yi:.0f}亿"
+    return f"{yi:.1f}亿"
+
+
+def _format_market_cap_compact(trillions: float) -> str:
+    """Compact market cap string (input in Trillions USD) for tooltips and 1Y ranges."""
+    if trillions >= 1.0:
+        return f"{trillions:.2f}万亿"
+    yi = trillions * 10_000.0
+    if yi >= 100:
+        return f"{yi:,.0f}亿"
+    return f"{yi:.1f}亿"
+
+
 def _pick_linear_ticks(
     ymin: float,
     ymax: float,
     *,
     nice_steps: tuple[float, ...],
     include_zero: bool = True,
+    target_ticks: float = 4.2,
 ) -> tuple[list[float], float]:
     span = max(ymax - ymin, nice_steps[0])
-    raw_step = span / 4.2
+    raw_step = span / target_ticks
     step = nice_steps[-1]
     for s in nice_steps:
         if s >= raw_step:
@@ -638,18 +663,23 @@ def render_overlay_chart_svg(
     unit_suffix: str = "%",
     show_zero_line: bool = True,
     show_tail_band: bool = True,
+    allow_log: bool = True,
     theme_name: str = "swiss",
 ) -> tuple[str, bool]:
     """Render a multi-series overlay SVG with zero-JS hover hooks.
 
     - value_mode="pct_change": normalizes each series to 0% at its first visible trading day
-      (with automatic log scale for multi-year multi-baggers > 150%).
+      (pure linear when allow_log=False; optional log scale for multi-year multi-baggers > 150%).
     - value_mode="raw": plots true absolute values (e.g., interest rates % or macro YoY %)
       directly on a linear Y-axis with optional 0% dashed baseline.
+    - value_mode="market_cap": plots USD total market cap (input in Trillions USD) on a pure
+      linear Y-axis anchored at 0.
     Returns (svg_html, used_log_scale).
     """
     palette = get_svg_theme(theme_name)
     is_raw = value_mode == "raw"
+    is_mcap = value_mode == "market_cap"
+    is_abs = is_raw or is_mcap
     valid_series: list[tuple[OverlaySeries, float, list[MetricSeriesPoint]]] = []
     all_y_raw: list[float] = []
 
@@ -658,9 +688,9 @@ def render_overlay_chart_svg(
         pts = _clip_points_to_window_start(raw_pts, window_start) if is_raw else raw_pts
         if not pts:
             continue
-        base = 1.0 if is_raw else pts[0].value
+        base = 1.0 if is_abs else pts[0].value
         for p in pts:
-            all_y_raw.append(p.value if is_raw else (p.value / base))
+            all_y_raw.append(p.value if is_abs else (p.value / base))
         valid_series.append((s, base, pts))
 
     if not valid_series:
@@ -670,19 +700,24 @@ def render_overlay_chart_svg(
         )
 
     use_log = False
-    if not is_raw:
+    if not is_abs and allow_log:
         max_pct = (max(all_y_raw) - 1.0) * 100.0
         use_log = multi_year and max_pct > 150.0
 
     def to_y_space(val_or_ratio: float) -> float:
-        if is_raw:
+        if is_abs:
             return val_or_ratio
         if use_log:
             return math.log(max(val_or_ratio, 0.05))
         return (val_or_ratio - 1.0) * 100.0
 
     y_vals = [to_y_space(v) for v in all_y_raw]
-    if is_raw:
+    if is_mcap:
+        raw_ymin = 0.0
+        raw_ymax = max(max(y_vals), 0.01)
+        ymin = 0.0
+        ymax = raw_ymax * 1.07
+    elif is_raw:
         raw_ymin = min(y_vals)
         raw_ymax = max(y_vals)
         if show_zero_line:
@@ -690,16 +725,17 @@ def render_overlay_chart_svg(
             raw_ymax = max(raw_ymax, 0.0)
         y_span = raw_ymax - raw_ymin
         y_pad = max(y_span * 0.11, 0.12 if y_span < 3.0 else 1.2)
+        ymin = raw_ymin - y_pad
+        ymax = raw_ymax + y_pad
     else:
         raw_ymin = min(min(y_vals), 0.0)
         raw_ymax = max(max(y_vals), 0.0)
         y_span = raw_ymax - raw_ymin
         y_pad = max(y_span * 0.09, 0.08 if use_log else 2.5)
+        ymin = raw_ymin - y_pad
+        ymax = raw_ymax + y_pad
 
-    ymin = raw_ymin - y_pad
-    ymax = raw_ymax + y_pad
-
-    pad_left = 48.0 if is_raw else 46.0
+    pad_left = 48.0 if is_abs else 46.0
     pad_right = 12.0
     pad_top = 12.0
     pad_bottom = 24.0
@@ -712,7 +748,15 @@ def render_overlay_chart_svg(
 
     # Pick clean non-overlapping horizontal gridlines
     raw_step = 1.0
-    if is_raw:
+    if is_mcap:
+        in_range, raw_step = _pick_linear_ticks(
+            ymin,
+            ymax,
+            nice_steps=(0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 5.0),
+            include_zero=True,
+            target_ticks=6.4,
+        )
+    elif is_raw:
         in_range, raw_step = _pick_linear_ticks(
             ymin,
             ymax,
@@ -729,20 +773,22 @@ def render_overlay_chart_svg(
     selected_ticks: list[tuple[float, float]] = []
     prioritized = sorted(
         in_range,
-        key=lambda v: (0 if (show_zero_line and abs(v) < 1e-6) else 1, -abs(v)),
+        key=lambda v: (0 if ((show_zero_line or is_mcap) and abs(v) < 1e-6) else 1, -abs(v)),
     )
     for tick_val in prioritized:
-        py = map_y(tick_val if is_raw else to_y_space(1.0 + tick_val / 100.0))
+        py = map_y(tick_val if is_abs else to_y_space(1.0 + tick_val / 100.0))
         if all(abs(py - existing_y) >= 24.0 for _, existing_y in selected_ticks):
             selected_ticks.append((tick_val, py))
     selected_ticks.sort(key=lambda t: t[1])
 
     grid_parts: list[str] = []
     for tick_val, py in selected_ticks:
-        is_zero = show_zero_line and abs(tick_val) < (1e-6 if is_raw else 0.5)
+        is_zero = (not is_mcap) and show_zero_line and abs(tick_val) < (1e-6 if is_raw else 0.5)
         stroke = palette.axis_line if is_zero else palette.grid
         dash = ' stroke-dasharray="3 3"' if is_zero else ""
-        if is_raw:
+        if is_mcap:
+            tick_lbl = _format_market_cap_tick(tick_val)
+        elif is_raw:
             tick_lbl = _format_raw_tick(
                 tick_val,
                 unit_suffix=unit_suffix,
@@ -751,9 +797,17 @@ def render_overlay_chart_svg(
             )
         else:
             tick_lbl = _format_pct_tick(tick_val)
+        # Skip drawing a redundant gridline directly on top of the bottom baseline when tick_val == 0 in market_cap mode
+        grid_line = (
+            ""
+            if (is_mcap and abs(tick_val) < 1e-6)
+            else (
+                f'<line x1="{pad_left:.1f}" y1="{py:.1f}" x2="{width - pad_right:.1f}" y2="{py:.1f}" '
+                f'stroke="{stroke}" stroke-width="1"{dash} />'
+            )
+        )
         grid_parts.append(
-            f'<line x1="{pad_left:.1f}" y1="{py:.1f}" x2="{width - pad_right:.1f}" y2="{py:.1f}" '
-            f'stroke="{stroke}" stroke-width="1"{dash} />'
+            f"{grid_line}"
             f'<text x="{pad_left - 7:.1f}" y="{py + 3.5:.1f}" text-anchor="end" '
             f'font-size="9.5" fill="{palette.axis_text}" font-family="-apple-system,BlinkMacSystemFont,sans-serif">'
             f"{escape(tick_lbl)}</text>"
@@ -866,7 +920,7 @@ def render_overlay_chart_svg(
         )
 
     has_mixed_kinds = (
-        not is_raw
+        not is_abs
         and any(s.is_index for s, _, _ in valid_series)
         and any(not s.is_index for s, _, _ in valid_series)
     )
@@ -879,10 +933,18 @@ def render_overlay_chart_svg(
             p_dt = datetime.strptime(p.date, "%Y-%m-%d")
             x_ratio = max(0.0, min(1.0, (p_dt - axis_start_dt).days / total_span_days))
             x = pad_left + plot_w * x_ratio
-            y = map_y(to_y_space(p.value if is_raw else (p.value / base)))
+            y = map_y(to_y_space(p.value if is_abs else (p.value / base)))
             coords.append((x, y))
 
-        if is_raw:
+        if is_mcap:
+            vals_all = [p.value for p in full_pts]
+            end_cap = _format_market_cap_compact(vals_all[-1])
+            min_cap = _format_market_cap_compact(min(vals_all))
+            max_cap = _format_market_cap_compact(max(vals_all))
+            tip = escape(
+                f"{s.name}（{full_pts[0].date} ~ {full_pts[-1].date}）市值 {end_cap}美元（区间 {min_cap}–{max_cap}）"
+            )
+        elif is_raw:
             end_val = full_pts[-1].value
             sign = "+" if (show_zero_line and end_val > 0) else ""
             tip = escape(
@@ -900,7 +962,7 @@ def render_overlay_chart_svg(
         last_x, last_y = coords[-1]
         group_cls = "series-group is-index" if s.is_index else "series-group is-stock"
         dash_attr = ' stroke-dasharray="5 3.5"' if (s.is_index and has_mixed_kinds) else ""
-        base_sw = "1.35" if is_raw else ("1.25" if s.is_index else "1.05")
+        base_sw = "1.35" if is_raw else ("1.15" if is_mcap else ("1.25" if s.is_index else "1.05"))
 
         if len(coords) >= 2:
             line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
@@ -931,7 +993,9 @@ def render_overlay_chart_svg(
             f"</g>"
         )
 
-    if is_raw:
+    if is_mcap:
+        svg_label = escape("核心个股1年期美元总市值走势（线性坐标）")
+    elif is_raw:
         svg_label = escape("宏观指标1年期绝对走势叠加")
     else:
         svg_label = escape("1年期归一化走势叠加" if (multi_year and total_span_days <= 420) else ("5年期归一化走势叠加" if multi_year else "30日归一化走势叠加"))

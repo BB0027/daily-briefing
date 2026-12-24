@@ -161,5 +161,45 @@ def test_compact_curve_with_absolute_price_axis() -> None:
     assert ">11-24<" in svg and ">12-24<" in svg
 
 
+def test_overlay_chart_linear_market_cap_mode() -> None:
+    import re
+    from daily_briefing.charts.svg import OverlaySeries, render_overlay_chart_svg
 
-
+    nvda = OverlaySeries(
+        series_id="nvda",
+        name="英伟达",
+        color="#16a34a",
+        points=[
+            MetricSeriesPoint(date="2025-12-24", value=3.2),
+            MetricSeriesPoint(date="2026-06-15", value=5.6),
+            MetricSeriesPoint(date="2026-12-24", value=3.4),
+        ],
+    )
+    ant = OverlaySeries(
+        series_id="ant",
+        name="Anthropic",
+        color="#d97706",
+        points=[
+            MetricSeriesPoint(date="2026-11-19", value=1.1),
+            MetricSeriesPoint(date="2026-12-24", value=2.1),
+        ],
+    )
+    svg, used_log = render_overlay_chart_svg(
+        [nvda, ant],
+        window_start="2025-12-24",
+        window_end="2026-12-24",
+        multi_year=True,
+        width=960,
+        height=280,
+        value_mode="market_cap",
+        allow_log=False,
+        theme_name="swiss",
+    )
+    assert used_log is False
+    assert ">0<" in svg
+    assert ">5万亿<" in svg
+    assert "市值 3.40万亿美元" in svg
+    # Short IPO series begins proportionally near right side of the 1-year X-axis
+    m = re.search(r'data-series="ant".*?<polyline class="series-line" points="([0-9.]+),', svg, re.S)
+    assert m is not None
+    assert float(m.group(1)) > 850.0

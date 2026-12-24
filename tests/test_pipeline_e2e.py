@@ -131,7 +131,9 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "readout-sub" in index_html
     assert "跑赢标普" in index_html
     assert "总市值格局" not in index_html
-    assert "市值 3.42 万亿美元" in index_html
+    assert ">对数<" not in index_html
+    assert "3.42 万亿" in index_html
+    assert "股价 154.00 USD" in index_html
     assert "核心指数" in index_html
     assert "核心个股" in index_html
     # Core indices show cumulative return rather than relative strength vs S&P 500
@@ -140,6 +142,11 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "跑输标普" not in indices_section
     assert "累计 +5.00%" in indices_section
     assert indices_section.index("hero-stage") < indices_section.index("legend-bar")
+    # Core stocks plot linear USD market cap anchored at 0
+    stocks_section = index_html.split('id="group-stocks"')[1].split('id="group-macro_rates"')[0]
+    assert "美元市值" in stocks_section
+    assert ">0<" in stocks_section
+    assert "万亿<" in stocks_section
     assert "宏观 · 货币利率" in index_html
     assert "宏观 · 信用与财政" in index_html
     assert "宏观 · 实体与物价" in index_html
