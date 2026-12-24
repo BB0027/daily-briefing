@@ -327,6 +327,7 @@ def build_view_context(
 
     market_caps = storage.get_all_market_caps()
     market_sections: list[dict[str, Any]] = []
+    section_overlays_by_id: dict[str, list[OverlaySeries]] = {}
     market_cap_rows: list[dict[str, Any]] = []
     all_series_ids: list[str] = []
     total_metrics_ok = 0
@@ -844,7 +845,7 @@ def build_view_context(
                     window_end=briefing_date,
                     multi_year=True,
                     width=960,
-                    height=296 if sector_timeline else 276,
+                    height=304 if sector_timeline else 280,
                     value_mode="pct_change",
                     allow_log=False,
                     force_log=False,
@@ -853,27 +854,92 @@ def build_view_context(
                     out_endpoints=sector_eps,
                     theme_name=theme_name,
                 )
-                market_sections.append(
-                    {
-                        "id": "sector_indices",
-                        "name": group.sector_index_title,
-                        "description": "五大核心赛道成分股等权合成指数，统一口径对比 1 年累计涨跌幅",
-                        "note": "",
-                        "cards": sector_cards,
-                        "legend_groups": [sector_cards],
-                        "hide_legend_bar": True,
-                        "has_scale_toggle": False,
-                        "tabs": [],
-                        "logo_rail_linear": [],
-                        "logo_rail_log": [],
-                        "text_rail": _prepare_text_rail(sector_eps),
-                        "overlay_5y_svg": sector_svg,
-                        "overlay_5y_log_svg": "",
-                        "overlay_5y_log": False,
-                        "scale_tag": "等权累计 %",
-                        "loupe_label": f"近{trend_days}日",
-                    }
-                )
+                sector_text_rail = _prepare_text_rail(sector_eps)
+                idx_sec = next((s for s in market_sections if s["id"] == "indices"), None)
+                if idx_sec is not None:
+                    broad_overlays = section_overlays_by_id.get("indices", [])
+                    combined_overlays = broad_overlays + sector_overlays
+                    combined_eps: list[dict[str, object]] = []
+                    combined_svg, _ = render_overlay_chart_svg(
+                        combined_overlays,
+                        window_start=win_5y_start,
+                        window_end=briefing_date,
+                        multi_year=True,
+                        width=960,
+                        height=304 if sector_timeline else 280,
+                        value_mode="pct_change",
+                        allow_log=False,
+                        force_log=False,
+                        timeline_events=sector_timeline,
+                        right_rail_gutter=TEXT_RAIL_GUTTER,
+                        out_endpoints=combined_eps,
+                        theme_name=theme_name,
+                    )
+                    combined_text_rail = _prepare_text_rail(combined_eps)
+                    broad_default = (
+                        broad_overlays[0].series_id
+                        if broad_overlays
+                        else sector_overlays[0].series_id
+                    )
+                    for sc in sector_cards:
+                        sc["is_default"] = False
+                    idx_sec["cards"].extend(sector_cards)
+                    idx_sec["tabs"] = [
+                        {
+                            "id": "all",
+                            "name": "全部",
+                            "default_series_id": broad_default,
+                            "linear_svg": combined_svg,
+                            "log_svg": "",
+                            "logo_rail_linear": [],
+                            "logo_rail_log": [],
+                            "text_rail": combined_text_rail,
+                        },
+                        {
+                            "id": "broad",
+                            "name": "大盘",
+                            "default_series_id": broad_default,
+                            "linear_svg": idx_sec["overlay_5y_svg"],
+                            "log_svg": "",
+                            "logo_rail_linear": [],
+                            "logo_rail_log": [],
+                            "text_rail": idx_sec["text_rail"],
+                        },
+                        {
+                            "id": "sector",
+                            "name": "赛道",
+                            "default_series_id": sector_overlays[0].series_id,
+                            "linear_svg": sector_svg,
+                            "log_svg": "",
+                            "logo_rail_linear": [],
+                            "logo_rail_log": [],
+                            "text_rail": sector_text_rail,
+                        },
+                    ]
+                    idx_sec["overlay_5y_svg"] = combined_svg
+                    idx_sec["text_rail"] = combined_text_rail
+                else:
+                    market_sections.append(
+                        {
+                            "id": "sector_indices",
+                            "name": group.sector_index_title,
+                            "description": "五大核心赛道成分股等权合成指数，统一口径对比 1 年累计涨跌幅",
+                            "note": "",
+                            "cards": sector_cards,
+                            "legend_groups": [sector_cards],
+                            "hide_legend_bar": True,
+                            "has_scale_toggle": False,
+                            "tabs": [],
+                            "logo_rail_linear": [],
+                            "logo_rail_log": [],
+                            "text_rail": sector_text_rail,
+                            "overlay_5y_svg": sector_svg,
+                            "overlay_5y_log_svg": "",
+                            "overlay_5y_log": False,
+                            "scale_tag": "等权累计 %",
+                            "loupe_label": f"近{trend_days}日",
+                        }
+                    )
 
         # Build per-group stock tabs (全部 + 存储 / 芯片 / 美国大模型 / 中国大模型 / Voyager)
         stock_tabs: list[dict[str, Any]] = []
@@ -958,6 +1024,7 @@ def build_view_context(
                         }
                     )
 
+        section_overlays_by_id[group.id] = overlay_5y_inputs
         market_sections.append(
             {
                 "id": group.id,

@@ -147,23 +147,22 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "总市值格局" not in index_html
     assert "3.42 万亿" in index_html
     assert "股价 154.00 USD" in index_html
-    assert "核心指数" in index_html
+    assert ">指数<" in index_html
     assert "核心个股" in index_html
-    # Core indices show cumulative return with right-edge height-ordered text rail (no bottom legend bar)
-    indices_section = index_html.split('id="group-indices"')[1].split('id="group-sector_indices"')[0]
+    assert 'id="group-sector_indices"' not in index_html
+    # Unified 指数 board combines broad market indices, gold, and equal-weight sector indices with right-edge text rail
+    indices_section = index_html.split('id="group-indices"')[1].split('id="group-stocks"')[0]
     assert "跑赢标普" not in indices_section
     assert "跑输标普" not in indices_section
     assert ">对数<" not in indices_section
     assert "累计 +5.00%" in indices_section
+    assert 'id="tab-indices-all"' in indices_section
+    assert 'id="tab-indices-broad"' in indices_section
+    assert 'id="tab-indices-sector"' in indices_section
+    assert 'data-series="sector_voyager"' in indices_section
+    assert 'class="loupe-card has-zoom" data-series="sector_voyager"' in indices_section
     assert 'class="rail-text"' in indices_section
     assert 'class="legend-bar"' not in indices_section
-    # Unified sector indices board sits directly before core stocks with text rail and Voyager zoom loupe
-    sector_section = index_html.split('id="group-sector_indices"')[1].split('id="group-stocks"')[0]
-    assert "赛道主题指数" in sector_section
-    assert 'class="rail-text"' in sector_section
-    assert 'data-series="sector_voyager"' in sector_section
-    assert 'class="loupe-card has-zoom" data-series="sector_voyager"' in sector_section
-    assert 'class="legend-bar"' not in sector_section
     # Core stocks: group tabs, linear/log toggle, strict-height borderless logo rail, milestones, Voyager hover loupe
     stocks_section = index_html.split('id="group-stocks"')[1].split('id="group-macro_rates"')[0]
     assert "美元市值" in stocks_section

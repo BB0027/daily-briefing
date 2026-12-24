@@ -721,12 +721,18 @@
       color: var(--ink);
       font-weight: 600;
     }
+    {% if sec.has_scale_toggle %}
     #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked):not(:has(#scale-log-{{ sec.id }}:checked)) .hero-view-linear[data-tab="{{ tab.id }}"] {
       display: block;
     }
     #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked):has(#scale-log-{{ sec.id }}:checked) .hero-view-log[data-tab="{{ tab.id }}"] {
       display: block;
     }
+    {% else %}
+    #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked) .hero-view-linear[data-tab="{{ tab.id }}"] {
+      display: block;
+    }
+    {% endif %}
     #group-{{ sec.id }}:has(#tab-{{ sec.id }}-{{ tab.id }}:checked):not(:has([data-series]:hover)):not(:has([data-series]:focus)) .readout-item[data-series="{{ tab.default_series_id }}"] {
       opacity: 1;
       visibility: visible;
@@ -1138,8 +1144,18 @@
                   </span>
                   {% endfor %}
                 </div>
+                {% elif tab.text_rail %}
+                <div class="text-rail">
+                  {% for item in tab.text_rail %}
+                  <span class="rail-text" tabindex="0" data-series="{{ item.id }}" title="{{ item.tip }}" style="top: {{ item.y_pct }}%; z-index: {{ item.z_base }};">
+                    <span class="rail-text-dot" style="background: {{ item.color }};"></span>
+                    <span>{{ item.name }}</span>
+                  </span>
+                  {% endfor %}
+                </div>
                 {% endif %}
               </div>
+              {% if sec.has_scale_toggle and tab.log_svg %}
               <div class="hero-view hero-view-log" data-tab="{{ tab.id }}">
                 {{ tab.log_svg | safe }}
                 {% if tab.logo_rail_log %}
@@ -1159,6 +1175,7 @@
                 </div>
                 {% endif %}
               </div>
+              {% endif %}
               {% endfor %}
             {% else %}
               <div class="hero-view hero-view-linear">
