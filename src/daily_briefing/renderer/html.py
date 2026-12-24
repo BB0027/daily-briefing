@@ -127,6 +127,19 @@ def _rank_css_class(rank_label: str) -> str:
     return "rank-div"
 
 
+def _pick_home_benchmark(item_id: str, group_id: str, currency: str) -> tuple[str, str]:
+    """Choose the fairest benchmark index for computing Relative Strength (RS)."""
+    if group_id == "gold":
+        return ("gold_comex", "国际金") if item_id != "gold_comex" else ("", "")
+    if item_id == "sp500":
+        return "", ""
+    if currency == "CNY" and item_id != "sse" and group_id != "indices":
+        return "sse", "上证"
+    if currency == "HKD" and item_id != "hsi" and group_id != "indices":
+        return "hsi", "恒指"
+    return "sp500", "标普"
+
+
 def build_view_context(
     config: AppConfig,
     storage: BriefingStorage,
@@ -151,6 +164,18 @@ def build_view_context(
     win_30d_start = (dt - timedelta(days=trend_days)).strftime("%Y-%m-%d")
     win_5y_start = (dt - timedelta(days=long_calendar_days)).strftime("%Y-%m-%d")
 
+    # Pre-load global benchmark 5-year series so stocks can compare against their home index across boards
+    global_benchmarks: dict[str, list[MetricSeriesPoint]] = {}
+    for bench_id in ("sp500", "sse", "hsi", "gold_comex"):
+        b_series, _ = storage.get_metric_series_by_window(
+            bench_id,
+            end_date=briefing_date,
+            calendar_days=long_calendar_days,
+            require_full_span=False,
+        )
+        if b_series:
+            global_benchmarks[bench_id] = b_series
+
     market_caps = storage.get_all_market_caps()
     market_sections: list[dict[str, Any]] = []
     market_cap_rows: list[dict[str, Any]] = []
@@ -162,9 +187,7 @@ def build_view_context(
         overlay_5y_inputs: list[OverlaySeries] = []
         default_assigned = False
 
-        # Pre-load 5-year series for all items in this board so benchmark RS is exact
         loaded_series: list[tuple[Any, str, list[MetricSeriesPoint], list[MetricSeriesPoint], bool, MetricSeriesPoint | None]] = []
-        series_5y_by_id: dict[str, list[MetricSeriesPoint]] = {}
         for idx, item in enumerate(group.items):
             series_color = item.color or DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
             series_30d, _ = storage.get_metric_series_by_window(
@@ -181,11 +204,10 @@ def build_view_context(
             )
             latest = series_30d[-1] if series_30d else storage.get_latest_metric_on_or_before(item.id, briefing_date)
             loaded_series.append((item, series_color, series_30d, series_5y, has_full_5y, latest))
-            if series_5y:
-                series_5y_by_id[item.id] = series_5y
 
-        bench_id, bench_short = BOARD_BENCHMARKS.get(group.id, ("", ""))
-        bench_series_5y = series_5y_by_id.get(bench_id, [])
+        has_mixed_kinds = any(it.is_index for it, *_ in loaded_series) and any(
+            not it.is_index for it, *_ in loaded_series
+        )
 
         for item, series_color, series_30d, series_5y, has_full_5y, latest in loaded_series:
             if latest is not None:
@@ -229,8 +251,10 @@ def build_view_context(
                 range_prefix = f"{long_years}年" if has_full_5y else "上市来"
                 range_5y_fmt = f"{range_prefix} {compact_price(min(vals_5y))}–{compact_price(max(vals_5y))}"
 
-                # Relative strength vs board benchmark (or 5y total return for the benchmark itself)
-                if item.id != bench_id and bench_series_5y:
+                # Relative strength vs home benchmark (or 5y total return for anchor benchmarks)
+                bench_id, bench_short = _pick_home_benchmark(item.id, group.id, item.currency)
+                bench_series_5y = global_benchmarks.get(bench_id, []) if bench_id else []
+                if bench_series_5y:
                     rs_label, rs_class = _compute_relative_strength(
                         pts_5y, bench_series_5y, bench_short, up_color=up_color
                     )
@@ -269,6 +293,7 @@ def build_view_context(
                         "unit": item.unit,
                         "color": series_color,
                         "is_index": item.is_index,
+                        "use_dash": bool(item.is_index and has_mixed_kinds),
                         "is_default": is_default,
                         "has_data": True,
                         "value_fmt": format_number(latest.value),
@@ -301,6 +326,7 @@ def build_view_context(
                         "unit": item.unit,
                         "color": series_color,
                         "is_index": item.is_index,
+                        "use_dash": bool(item.is_index and has_mixed_kinds),
                         "is_default": False,
                         "has_data": False,
                         "value_fmt": "暂无数据",
@@ -324,6 +350,15 @@ def build_view_context(
         if cards and not default_assigned:
             cards[0]["is_default"] = True
 
+        # Group legend chips cleanly by market_tag (preserving order) for subtle '|' hairline separators
+        legend_groups: list[list[dict[str, Any]]] = []
+        for c in cards:
+            tag = c.get("market_tag") or ""
+            if not legend_groups or legend_groups[-1][0].get("market_tag", "") != tag:
+                legend_groups.append([c])
+            else:
+                legend_groups[-1].append(c)
+
         overlay_5y_svg, overlay_5y_log = render_overlay_chart_svg(
             overlay_5y_inputs,
             window_start=win_5y_start,
@@ -334,9 +369,6 @@ def build_view_context(
             theme_name=theme_name,
         )
 
-        index_cards = [c for c in cards if c["is_index"]]
-        stock_cards = [c for c in cards if not c["is_index"]]
-
         market_sections.append(
             {
                 "id": group.id,
@@ -344,9 +376,7 @@ def build_view_context(
                 "description": group.description,
                 "note": group.note,
                 "cards": cards,
-                "index_cards": index_cards,
-                "stock_cards": stock_cards,
-                "has_both_kinds": bool(index_cards and stock_cards),
+                "legend_groups": legend_groups,
                 "overlay_5y_svg": overlay_5y_svg,
                 "overlay_5y_log": overlay_5y_log,
             }
@@ -388,6 +418,7 @@ def build_view_context(
                         "unit": cm.unit,
                         "color": col,
                         "is_index": False,
+                        "use_dash": False,
                         "is_default": len(custom_cards) == 0,
                         "has_data": True,
                         "value_fmt": format_number(latest.value),
@@ -432,9 +463,7 @@ def build_view_context(
                     "description": "",
                     "note": "",
                     "cards": custom_cards,
-                    "index_cards": [],
-                    "stock_cards": custom_cards,
-                    "has_both_kinds": False,
+                    "legend_groups": [custom_cards],
                     "overlay_5y_svg": c_svg,
                     "overlay_5y_log": c_log,
                 }

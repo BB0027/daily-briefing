@@ -703,6 +703,9 @@ def render_overlay_chart_svg(
             ]
         )
 
+    has_mixed_kinds = any(s.is_index for s, _, _ in valid_series) and any(
+        not s.is_index for s, _, _ in valid_series
+    )
     max_pts = 220 if width >= 700 else 120
     series_groups: list[str] = []
     for s, base, full_pts in valid_series:
@@ -725,8 +728,8 @@ def render_overlay_chart_svg(
         col = escape(s.color)
         last_x, last_y = coords[-1]
         group_cls = "series-group is-index" if s.is_index else "series-group is-stock"
-        dash_attr = ' stroke-dasharray="5 3.5"' if s.is_index else ""
-        base_sw = "1.2" if s.is_index else "1.05"
+        dash_attr = ' stroke-dasharray="5 3.5"' if (s.is_index and has_mixed_kinds) else ""
+        base_sw = "1.25" if s.is_index else "1.05"
 
         if len(coords) >= 2:
             line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)

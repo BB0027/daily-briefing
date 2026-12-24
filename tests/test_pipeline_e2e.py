@@ -94,8 +94,10 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "readout-stage" in index_html
     assert "readout-sub" in index_html
     assert "跑赢标普" in index_html
-    assert "总市值格局" in index_html
-    assert "3.42 万亿" in index_html
+    assert "总市值格局" not in index_html
+    assert "市值 3.42 万亿美元" in index_html
+    assert "核心指数" in index_html
+    assert "核心个股" in index_html
     assert ':has([data-series="nvda"]:hover)' in index_html
     assert ">2021<" in index_html
     assert ">2026<" in index_html
