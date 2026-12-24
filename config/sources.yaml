@@ -36,8 +36,8 @@ ai:
 # ---------------------------------------------------------------------------
 markets:
   - id: "indices"
-    name: "核心指数"
-    description: "美股、A股、港股八大核心指数同轴对比"
+    name: "核心指数 · 黄金"
+    description: "美股、A股、港股八大核心指数与黄金同轴对比"
     items:
       - id: "sp500"
         name: "标普 500"
@@ -82,7 +82,7 @@ markets:
         tencent_symbol: "sz399006"
         market_tag: "A股"
         currency: "CNY"
-        color: "#d97706"
+        color: "#e11d48"
         is_index: true
       - id: "hsi"
         name: "恒生指数"
@@ -100,6 +100,23 @@ markets:
         market_tag: "港股"
         currency: "HKD"
         color: "#7c3aed"
+        is_index: true
+      - id: "gold_comex"
+        name: "国际黄金"
+        symbol: "GC=F"
+        fallback_symbols: ["GLD"]
+        market_tag: "黄金"
+        currency: "USD"
+        color: "#b45309"
+        is_index: true
+      - id: "gold_cn_etf"
+        name: "国内黄金 ETF"
+        symbol: "159934.SZ"
+        tencent_symbol: "sz159934"
+        fallback_symbols: ["518880.SS"]
+        market_tag: "黄金"
+        currency: "CNY"
+        color: "#eab308"
         is_index: true
 
   - id: "stocks"
@@ -180,26 +197,6 @@ markets:
         market_tag: "亚太"
         currency: "JPY"
         color: "#64748b"
-
-  - id: "gold"
-    name: "黄金"
-    description: "国际黄金（COMEX，美元/盎司）与国内黄金 ETF（跟踪上海金 Au99.99）"
-    items:
-      - id: "gold_comex"
-        name: "国际黄金 (USD/oz)"
-        symbol: "GC=F"
-        fallback_symbols: ["GLD"]
-        market_tag: "COMEX"
-        currency: "USD"
-        color: "#b45309"
-      - id: "gold_cn_etf"
-        name: "国内黄金 ETF (159934)"
-        symbol: "159934.SZ"
-        tencent_symbol: "sz159934"
-        fallback_symbols: ["518880.SS"]
-        market_tag: "A股"
-        currency: "CNY"
-        color: "#dc2626"
 
 # ---------------------------------------------------------------------------
 # 2. Optional Custom Web / Playwright Numeric Metrics
