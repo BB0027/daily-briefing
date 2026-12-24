@@ -7,7 +7,10 @@ site:
   timezone: "Asia/Shanghai"
   # "red" = 红涨绿跌（A股习惯） | "green" = 绿涨红跌（国际习惯）
   up_color: "red"
+  # 可选极简风格：swiss（瑞士留白） | broadsheet（报刊社论） | obsidian（哑光暗黑） | zen_ink（青瓷墨韵）
+  theme: "swiss"
   trend_days: 30
+  long_trend_years: 5
   personnel_lookback_days: 14
   archive_limit: 90
 
@@ -29,12 +32,12 @@ ai:
   temperature: 0.1
 
 # ---------------------------------------------------------------------------
-# 1. Financial Metrics (direct mode, zero AI, auto-backfills 30d history)
+# 1. Financial Metrics (direct mode, zero AI, auto-backfills 5y history)
 # ---------------------------------------------------------------------------
 markets:
   - id: "indices"
     name: "核心市场指数"
-    description: "美股、港股、A股标志性指数收盘追踪（历史 30 日走势）"
+    description: "美股、港股、A股标志性指数收盘追踪（30 日与 5 年期走势，不足五年留空）"
     items:
       - id: "sp500"
         name: "标普 500"
@@ -54,27 +57,32 @@ markets:
       - id: "hsi"
         name: "恒生指数"
         symbol: "^HSI"
+        tencent_symbol: "hkHSI"
         market_tag: "港股"
         currency: "HKD"
       - id: "hstech"
         name: "恒生科技"
         symbol: "HSTECH.HK"
+        tencent_symbol: "hkHSTECH"
         fallback_symbols: ["3033.HK"]
         market_tag: "港股"
         currency: "HKD"
       - id: "sse"
         name: "上证指数"
         symbol: "000001.SS"
+        tencent_symbol: "sh000001"
         market_tag: "A股"
         currency: "CNY"
       - id: "csi300"
         name: "沪深 300"
         symbol: "000300.SS"
+        tencent_symbol: "sh000300"
         market_tag: "A股"
         currency: "CNY"
       - id: "chinext"
         name: "创业板指"
         symbol: "399006.SZ"
+        tencent_symbol: "sz399006"
         market_tag: "A股"
         currency: "CNY"
 
@@ -105,9 +113,9 @@ markets:
         currency: "USD"
 
   - id: "voyager_partners"
-    name: "OpenAI Voyager 计划上市合作方"
-    description: "追踪 OpenAI Voyager（GPT-Ada）定向合作计划中已公开上市的企业股价"
-    note: "Voyager 公开合作方中的 Epic Games、Higgsfield、Diode Computers 目前尚未公开上市，暂不计入二级市场股价追踪。"
+    name: "OpenAI Voyager"
+    description: "OpenAI Voyager 计划上市合作方"
+    note: ""
     items:
       - id: "amd"
         name: "AMD"
@@ -125,7 +133,7 @@ markets:
         market_tag: "NASDAQ"
         currency: "USD"
       - id: "mazda"
-        name: "马自达 Mazda"
+        name: "马自达"
         symbol: "7261.T"
         fallback_symbols: ["MZDAY"]
         market_tag: "TSE"
@@ -137,30 +145,17 @@ markets:
 #    Supports mode: "direct" (CSS + regex) or "ai_extract" (LLM JSON Schema).
 # ---------------------------------------------------------------------------
 custom_metrics: []
-# Example (uncomment to enable):
-#   - id: "example_repo_stars"
-#     name: "示例项目 GitHub Stars"
-#     group_id: "custom"
-#     group_name: "平台指标"
-#     url: "https://github.com/astral-sh/uv"
-#     fetcher: "web"
-#     fallback_playwright: true
-#     mode: "direct"
-#     selector: "#repo-stars-counter-star"
-#     regex: "([\\d,\\.]+)"
-#     unit: "stars"
-#     enabled: true
 
 # ---------------------------------------------------------------------------
 # 3. Government Personnel Changes (Web/Playwright + LLM extraction + dedup)
 # ---------------------------------------------------------------------------
 personnel_scopes:
   national_vice_ministerial:
-    title: "全国副部级及以上职位变动"
-    description: "覆盖中经网省部级/中央任免与人民网组织人事频道，按行政级别筛选并去重入库"
+    title: "全国副部级+"
+    description: ""
   hunan_local:
-    title: "湖南处级及以上职位变动（含长沙市、浏阳市）"
-    description: "覆盖湖南省政府人事任免、省委组织部红星网、红网政务/长沙站、中经网地方人事（湖南过滤）及浏阳市政府网"
+    title: "湖南 / 长沙 / 浏阳"
+    description: ""
 
 personnel_sources:
   # --- 全国副部级及以上 ---

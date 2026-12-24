@@ -88,26 +88,24 @@ def run_pipeline(
                         sort_order=sort_idx,
                     )
 
-                    res = fetch_market_item(item, period="45d")
+                    existing_cnt = storage.count_metric_values(item.id)
+                    need_long = existing_cnt < 250
+                    fetch_period = "6y" if need_long else "15d"
+                    res = fetch_market_item(
+                        item,
+                        period=fetch_period,
+                        need_long_history=need_long,
+                    )
                     if res.ok and res.history:
                         metrics_ok += 1
                         ok_sources += 1
-                        prev_v: float | None = None
-                        for idx, (hist_date, hist_val) in enumerate(res.history):
-                            is_last = idx == len(res.history) - 1
-                            use_prev = prev_v
-                            if use_prev is None and is_last and res.prev_value is not None:
-                                use_prev = res.prev_value
-                            storage.upsert_metric_value(
-                                metric_id=item.id,
-                                date=hist_date,
-                                value=hist_val,
-                                prev_value=use_prev,
-                                trade_date=hist_date,
-                                source_mode="direct",
-                                meta={"symbol_used": res.symbol_used},
-                            )
-                            prev_v = hist_val
+                        storage.upsert_metric_values_bulk(
+                            metric_id=item.id,
+                            history=res.history,
+                            source_mode="direct",
+                            meta={"symbol_used": res.symbol_used, "fetcher": res.fetcher_used},
+                            fallback_prev_for_single=res.prev_value,
+                        )
 
                         storage.log_run(
                             run_id=run_id,
@@ -122,11 +120,13 @@ def run_pipeline(
                             message=f"最新 {res.latest_value} ({res.latest_date})",
                         )
                         logger.info(
-                            "[MARKET OK] %s (%s) = %s (%s)",
+                            "[MARKET OK] %s (%s via %s) = %s (%s, +%d rows)",
                             item.name,
                             res.symbol_used,
+                            res.fetcher_used,
                             res.latest_value,
                             res.latest_date,
+                            len(res.history),
                         )
                     else:
                         metrics_failed += 1

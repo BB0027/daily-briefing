@@ -289,6 +289,98 @@ class BriefingStorage:
                 ),
             )
 
+    def count_metric_values(self, metric_id: str) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM metric_values WHERE metric_id = ?",
+            (metric_id,),
+        ).fetchone()
+        return int(row[0]) if row else 0
+
+    def get_earliest_metric_date(self, metric_id: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT MIN(date) FROM metric_values WHERE metric_id = ?",
+            (metric_id,),
+        ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    def upsert_metric_values_bulk(
+        self,
+        *,
+        metric_id: str,
+        history: list[tuple[str, float]],
+        source_mode: str = "direct",
+        meta: dict[str, Any] | None = None,
+        fallback_prev_for_single: float | None = None,
+        fetched_at: str | None = None,
+    ) -> int:
+        """Bulk upsert sorted (date, value) history in a single SQLite transaction."""
+        if not history:
+            return 0
+        ts = fetched_at or _utc_now_iso()
+        meta_json = json.dumps(meta, ensure_ascii=False) if meta else None
+
+        # Seed prior value right before the earliest incoming date if available in DB
+        first_date = history[0][0]
+        prior_row = self.conn.execute(
+            """
+            SELECT value FROM metric_values
+            WHERE metric_id = ? AND date < ?
+            ORDER BY date DESC
+            LIMIT 1
+            """,
+            (metric_id, first_date),
+        ).fetchone()
+        prev_v: float | None = float(prior_row["value"]) if prior_row else None
+
+        rows_to_insert: list[tuple[Any, ...]] = []
+        for idx, (d_str, val) in enumerate(history):
+            fval = float(val)
+            use_prev = prev_v
+            if use_prev is None and len(history) == 1 and idx == 0 and fallback_prev_for_single is not None:
+                use_prev = float(fallback_prev_for_single)
+            c_abs = round(fval - use_prev, 6) if use_prev is not None else None
+            c_pct = (
+                round(((fval - use_prev) / use_prev) * 100.0, 4)
+                if use_prev not in (None, 0)
+                else None
+            )
+            rows_to_insert.append(
+                (
+                    metric_id,
+                    d_str,
+                    fval,
+                    use_prev,
+                    c_abs,
+                    c_pct,
+                    d_str,
+                    source_mode,
+                    meta_json,
+                    ts,
+                )
+            )
+            prev_v = fval
+
+        with self.conn:
+            self.conn.executemany(
+                """
+                INSERT INTO metric_values (
+                    metric_id, date, value, prev_value, change_abs, change_pct,
+                    trade_date, source_mode, meta_json, fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(metric_id, date) DO UPDATE SET
+                    value=excluded.value,
+                    prev_value=excluded.prev_value,
+                    change_abs=excluded.change_abs,
+                    change_pct=excluded.change_pct,
+                    trade_date=excluded.trade_date,
+                    source_mode=excluded.source_mode,
+                    meta_json=excluded.meta_json,
+                    fetched_at=excluded.fetched_at
+                """,
+                rows_to_insert,
+            )
+        return len(rows_to_insert)
+
     def get_metric_series(
         self,
         metric_id: str,
@@ -318,6 +410,69 @@ class BriefingStorage:
             for r in reversed(rows)
         ]
         return points
+
+    def get_metric_series_by_window(
+        self,
+        metric_id: str,
+        *,
+        end_date: str,
+        calendar_days: int,
+        require_full_span: bool = False,
+        slack_days: int = 18,
+    ) -> tuple[list[MetricSeriesPoint], bool]:
+        """Return series covering [end_date - calendar_days, end_date] and whether full span exists.
+
+        When require_full_span is True and earliest stored data starts after
+        (target_start + slack_days), returns ([], False) so short-history assets remain blank.
+        """
+        end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+        start_dt = end_dt - timedelta(days=calendar_days)
+        start_str = start_dt.strftime("%Y-%m-%d")
+        coverage_cutoff = (start_dt + timedelta(days=slack_days)).strftime("%Y-%m-%d")
+
+        earliest = self.get_earliest_metric_date(metric_id)
+        has_full_span = bool(earliest is not None and earliest <= coverage_cutoff)
+        if require_full_span and not has_full_span:
+            return [], False
+
+        rows = self.conn.execute(
+            """
+            SELECT date, value, prev_value, change_abs, change_pct, trade_date
+            FROM metric_values
+            WHERE metric_id = ? AND date >= ? AND date <= ?
+            ORDER BY date ASC
+            """,
+            (metric_id, start_str, end_date),
+        ).fetchall()
+
+        # Include closest prior trading day right before start_str if start_str is a weekend/holiday
+        if not rows or rows[0]["date"] > start_str:
+            anchor_min = (start_dt - timedelta(days=12)).strftime("%Y-%m-%d")
+            anchor = self.conn.execute(
+                """
+                SELECT date, value, prev_value, change_abs, change_pct, trade_date
+                FROM metric_values
+                WHERE metric_id = ? AND date < ? AND date >= ?
+                ORDER BY date DESC
+                LIMIT 1
+                """,
+                (metric_id, start_str, anchor_min),
+            ).fetchone()
+            if anchor is not None:
+                rows = [anchor, *rows]
+
+        points = [
+            MetricSeriesPoint(
+                date=r["date"],
+                value=float(r["value"]),
+                prev_value=float(r["prev_value"]) if r["prev_value"] is not None else None,
+                change_abs=float(r["change_abs"]) if r["change_abs"] is not None else None,
+                change_pct=float(r["change_pct"]) if r["change_pct"] is not None else None,
+                trade_date=r["trade_date"],
+            )
+            for r in rows
+        ]
+        return points, has_full_span
 
     def get_latest_metric_on_or_before(
         self,

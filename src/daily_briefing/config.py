@@ -15,7 +15,9 @@ class SiteConfig:
     subtitle: str = "全球核心指数 · AI 焦点股价 · 政务人事追踪"
     timezone: str = "Asia/Shanghai"
     up_color: str = "red"  # "red" (A-share红涨绿跌) or "green" (国际绿涨红跌)
+    theme: str = "swiss"  # swiss | broadsheet | obsidian | zen_ink
     trend_days: int = 30
+    long_trend_years: int = 5
     personnel_lookback_days: int = 14
     archive_limit: int = 90
 
@@ -44,6 +46,7 @@ class MarketItemConfig:
     currency: str = ""
     unit: str = ""
     fallback_symbols: list[str] = field(default_factory=list)
+    tencent_symbol: str | None = None
     akshare_index: str | None = None
     note: str = ""
 
@@ -136,7 +139,9 @@ def load_config(
         subtitle=site_raw.get("subtitle", SiteConfig.subtitle),
         timezone=os.getenv("BRIEFING_TIMEZONE") or site_raw.get("timezone", SiteConfig.timezone),
         up_color=site_raw.get("up_color", SiteConfig.up_color),
+        theme=site_raw.get("theme", SiteConfig.theme),
         trend_days=int(site_raw.get("trend_days", SiteConfig.trend_days)),
+        long_trend_years=int(site_raw.get("long_trend_years", SiteConfig.long_trend_years)),
         personnel_lookback_days=int(
             site_raw.get("personnel_lookback_days", SiteConfig.personnel_lookback_days)
         ),
@@ -173,6 +178,7 @@ def load_config(
                 currency=item.get("currency", ""),
                 unit=item.get("unit", ""),
                 fallback_symbols=list(item.get("fallback_symbols", [])),
+                tencent_symbol=item.get("tencent_symbol"),
                 akshare_index=item.get("akshare_index"),
                 note=item.get("note", ""),
             )

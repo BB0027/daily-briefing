@@ -1,28 +1,114 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="{{ site.theme or 'swiss' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="{{ site.subtitle }}">
   <title>{{ site.title }} · {{ briefing_date }}</title>
   <style>
-    :root {
-      --bg: #f6f4ee;
-      --paper: #ffffff;
-      --paper-soft: #fbfaf6;
-      --ink: #1a1a18;
-      --ink-muted: #605d54;
-      --ink-subtle: #8b877c;
-      --border: #e5e1d6;
-      --border-strong: #d3cec0;
+    :root,
+    html[data-theme="swiss"] {
+      --bg: #ffffff;
+      --surface: #f7f8fa;
+      --surface-hover: #f0f2f6;
+      --ink: #0f172a;
+      --ink-muted: #525f72;
+      --ink-subtle: #94a0b2;
+      --border: #e8ecf2;
+      --border-soft: #eef1f6;
+      --accent: #2563eb;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --green: #059669;
+      --green-bg: #ecfdf5;
+      --amber: #b45309;
+      --flat: #64748b;
+      --flat-bg: #f1f5f9;
+      --region-bg: #eef4ff;
+      --region-ink: #1d4ed8;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "PingFang SC", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 14px;
+      --radius-sm: 7px;
+    }
+
+    html[data-theme="broadsheet"] {
+      --bg: #faf6ef;
+      --surface: #fffdf9;
+      --surface-hover: #f5f0e6;
+      --ink: #1c1917;
+      --ink-muted: #57534e;
+      --ink-subtle: #878177;
+      --border: #dfd8ca;
+      --border-soft: #ebe5d8;
       --accent: #1d4e89;
-      --red: #c93b2b;
-      --red-bg: #fdf1ef;
-      --green: #1c7c54;
-      --green-bg: #eef8f3;
-      --amber: #a86400;
-      --amber-bg: #fef7e8;
-      --flat: #5f6670;
-      --flat-bg: #f1f2f4;
+      --red: #b42318;
+      --red-bg: #fbeceb;
+      --green: #126b4a;
+      --green-bg: #e9f5ef;
+      --amber: #9a5b04;
+      --flat: #6b675e;
+      --flat-bg: #efece4;
+      --region-bg: #eef2f6;
+      --region-ink: #274463;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-display: "Noto Serif SC", "Songti SC", Georgia, serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 4px;
+      --radius-sm: 3px;
+    }
+
+    html[data-theme="obsidian"] {
+      --bg: #0d1015;
+      --surface: #151922;
+      --surface-hover: #1c222e;
+      --ink: #edf0f5;
+      --ink-muted: #98a2b3;
+      --ink-subtle: #667085;
+      --border: #232a38;
+      --border-soft: #1d2330;
+      --accent: #6aa7ff;
+      --red: #f06458;
+      --red-bg: rgba(240, 100, 88, 0.14);
+      --green: #34c78a;
+      --green-bg: rgba(52, 199, 138, 0.14);
+      --amber: #e6a947;
+      --flat: #8b95a7;
+      --flat-bg: rgba(139, 149, 167, 0.14);
+      --region-bg: rgba(106, 167, 255, 0.14);
+      --region-ink: #8bbdff;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 10px;
+      --radius-sm: 6px;
+    }
+
+    html[data-theme="zen_ink"] {
+      --bg: #eef2f0;
+      --surface: #f9fbfa;
+      --surface-hover: #edf2ef;
+      --ink: #1b2e3c;
+      --ink-muted: #4b5e6b;
+      --ink-subtle: #788994;
+      --border: #cfd9d5;
+      --border-soft: #e1e8e5;
+      --accent: #1e4d6b;
+      --red: #b83227;
+      --red-bg: #f9eae8;
+      --green: #1f6f5b;
+      --green-bg: #e4f3ee;
+      --amber: #8f5c10;
+      --flat: #5c6b73;
+      --flat-bg: #e5ebea;
+      --region-bg: #e1ecf2;
+      --region-ink: #1e4660;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --font-display: "Noto Serif SC", "Songti SC", Georgia, serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 6px;
+      --radius-sm: 4px;
     }
 
     * { box-sizing: border-box; }
@@ -30,269 +116,158 @@
     body {
       margin: 0;
       padding: 0;
-      background-color: var(--bg);
+      background: var(--bg);
       color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-        "Microsoft YaHei", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-family: var(--font-sans);
       font-size: 15px;
-      line-height: 1.6;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
     }
 
-    a {
-      color: var(--accent);
-      text-decoration: none;
-    }
-    a:hover {
-      text-decoration: underline;
-    }
+    a { color: var(--ink); text-decoration: none; }
+    a:hover { color: var(--accent); }
 
     .container {
-      max-width: 1100px;
+      max-width: 1080px;
       margin: 0 auto;
-      padding: 24px 18px 48px;
+      padding: 36px 24px 64px;
     }
 
-    /* Masthead */
-    .masthead {
-      background: var(--paper);
-      border: 1px solid var(--border);
-      border-top: 4px solid var(--ink);
-      border-radius: 8px;
-      padding: 22px 24px 18px;
-      margin-bottom: 20px;
-    }
-
-    .masthead-top {
+    /* =========================================================================
+       Ultra-clean Swiss Header
+       ========================================================================= */
+    .topbar {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       justify-content: space-between;
-      align-items: baseline;
-      gap: 12px;
+      gap: 16px;
+      padding-bottom: 20px;
       border-bottom: 1px solid var(--border);
-      padding-bottom: 14px;
     }
 
-    .brand-title {
+    .brand {
       margin: 0;
-      font-size: 26px;
-      font-weight: 750;
-      letter-spacing: -0.02em;
-      color: var(--ink);
-    }
-
-    .brand-sub {
-      margin: 4px 0 0;
-      font-size: 13.5px;
-      color: var(--ink-muted);
-    }
-
-    .date-block {
-      text-align: right;
-    }
-
-    .date-main {
-      font-size: 20px;
+      font-family: var(--font-display);
+      font-size: 24px;
       font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      color: var(--ink);
+      letter-spacing: -0.025em;
     }
 
-    .date-sub {
-      font-size: 12.5px;
-      color: var(--ink-muted);
-    }
-
-    /* Quick stats strip */
-    .meta-strip {
+    .nav {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px 18px;
-      margin-top: 14px;
-      font-size: 13px;
-      color: var(--ink-muted);
-    }
-
-    .meta-pill {
-      display: inline-flex;
       align-items: center;
-      gap: 6px;
-      background: var(--paper-soft);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 3px 11px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .dot {
-      display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-    }
-    .dot-ok { background: var(--green); }
-    .dot-warn { background: var(--amber); }
-    .dot-err { background: var(--red); }
-
-    /* Pure-HTML anchor nav */
-    .nav-bar {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      margin-top: 14px;
-      padding-top: 12px;
-      border-top: 1px dashed var(--border);
-      font-size: 13px;
-    }
-
-    .nav-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-    }
-
-    .nav-links a {
-      color: var(--ink);
+      gap: 20px;
+      font-size: 13.5px;
       font-weight: 500;
     }
 
-    .archive-nav {
+    .nav a { color: var(--ink-muted); }
+    .nav a:hover { color: var(--ink); }
+
+    .topbar-right {
       display: flex;
-      gap: 10px;
       align-items: center;
+      gap: 12px;
+      font-size: 13.5px;
     }
 
-    .btn-link {
-      display: inline-block;
-      padding: 3px 10px;
-      border: 1px solid var(--border-strong);
-      border-radius: 5px;
-      background: var(--paper-soft);
+    .date-tag {
+      font-family: var(--font-mono);
+      font-weight: 600;
       color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .nav-btn {
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink-muted);
       font-size: 12.5px;
+      font-weight: 500;
     }
-    .btn-link:hover {
-      background: var(--bg);
-      text-decoration: none;
-    }
-
-    /* Section Headers */
-    .section {
-      margin-top: 26px;
+    .nav-btn:hover {
+      background: var(--surface-hover);
+      color: var(--ink);
     }
 
-    .section-head {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-      border-bottom: 2px solid var(--ink);
-      padding-bottom: 6px;
-      margin-bottom: 14px;
-    }
+    /* =========================================================================
+       Sections
+       ========================================================================= */
+    .section { margin-top: 40px; }
 
     .section-title {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 700;
+      margin: 0 0 16px;
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
     }
 
-    .section-desc {
-      font-size: 12.5px;
-      color: var(--ink-muted);
+    .section-count {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-subtle);
+      font-variant-numeric: tabular-nums;
     }
 
-    .group-note {
-      margin: 0 0 12px;
-      padding: 8px 12px;
-      background: var(--paper-soft);
-      border-left: 3px solid var(--border-strong);
-      font-size: 12.5px;
-      color: var(--ink-muted);
-      border-radius: 0 4px 4px 0;
-    }
-
-    /* KPI Grid */
+    /* =========================================================================
+       Swiss KPI Grid (Hero numbers + sparkline + 30d/5y only)
+       ========================================================================= */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
     }
 
     .kpi-card {
-      background: var(--paper);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px 15px 12px;
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 18px 18px 15px;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
+      gap: 10px;
+      transition: background-color 0.15s ease;
     }
+    .kpi-card:hover { background: var(--surface-hover); }
 
-    .kpi-head {
+    .kpi-top {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
+      align-items: center;
       gap: 8px;
     }
 
     .kpi-name {
-      font-weight: 650;
-      font-size: 14.5px;
-      color: var(--ink);
-      line-height: 1.3;
-    }
-
-    .kpi-symbol {
-      font-size: 11.5px;
-      color: var(--ink-subtle);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      margin-top: 1px;
-    }
-
-    .tag {
-      display: inline-block;
-      font-size: 11px;
+      font-size: 14px;
       font-weight: 600;
-      padding: 1px 7px;
-      border-radius: 4px;
-      background: var(--bg);
-      color: var(--ink-muted);
-      border: 1px solid var(--border);
+      color: var(--ink);
       white-space: nowrap;
-    }
-
-    .kpi-value-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px;
-      margin: 10px 0 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .kpi-value {
-      font-size: 22px;
-      font-weight: 750;
+      font-size: 25px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
       font-variant-numeric: tabular-nums;
-      letter-spacing: -0.02em;
-    }
-
-    .kpi-currency {
-      font-size: 11.5px;
-      color: var(--ink-subtle);
-      margin-left: 3px;
-      font-weight: 500;
+      color: var(--ink);
     }
 
     .delta-pill {
       display: inline-block;
       font-size: 12px;
-      font-weight: 650;
+      font-weight: 600;
       padding: 2px 7px;
-      border-radius: 4px;
+      border-radius: var(--radius-sm);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
@@ -300,317 +275,340 @@
     .delta-green { color: var(--green); background: var(--green-bg); }
     .delta-flat { color: var(--flat); background: var(--flat-bg); }
 
-    .kpi-spark {
-      margin: 4px 0 6px;
-    }
+    .kpi-spark { margin: 2px 0; }
 
-    .kpi-foot {
+    .kpi-periods {
       display: flex;
       justify-content: space-between;
-      font-size: 11.5px;
-      color: var(--ink-subtle);
+      align-items: center;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
       font-variant-numeric: tabular-nums;
-      border-top: 1px solid #f0ede5;
-      padding-top: 6px;
     }
 
-    /* Full Trend Charts Grid */
-    .charts-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+    .kpi-p {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .kpi-p-lbl { color: var(--ink-subtle); }
+
+    .kpi-p-val { font-weight: 600; }
+    .kpi-p-val.delta-red { color: var(--red); background: transparent; }
+    .kpi-p-val.delta-green { color: var(--green); background: transparent; }
+    .kpi-p-val.delta-flat { color: var(--flat); background: transparent; }
+
+    /* =========================================================================
+       Paired 30-Day & 5-Year Trend Charts (Clean, Airy)
+       ========================================================================= */
+    .trend-group-label {
+      margin: 24px 0 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-subtle);
+    }
+    .trend-group-label:first-of-type { margin-top: 0; }
+
+    .trend-stack {
+      display: flex;
+      flex-direction: column;
       gap: 14px;
     }
 
-    .chart-card {
-      background: var(--paper);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px 16px 12px;
+    .trend-pair-card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 18px 20px 16px;
     }
 
-    .chart-head {
+    .trend-pair-head {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      gap: 8px;
-      margin-bottom: 8px;
+      gap: 12px;
+      margin-bottom: 14px;
     }
 
     .chart-title {
+      font-size: 15.5px;
       font-weight: 650;
-      font-size: 14.5px;
+      color: var(--ink);
     }
 
-    .chart-sub {
+    .chart-price {
+      font-size: 15px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+
+    .trend-pair-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+
+    .trend-pane-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       font-size: 12px;
-      color: var(--ink-muted);
+      font-weight: 500;
+      color: var(--ink-subtle);
+      margin-bottom: 6px;
       font-variant-numeric: tabular-nums;
     }
 
-    /* Personnel Section */
+    .trend-blank {
+      min-height: 146px;
+      border-radius: var(--radius-sm);
+      border: 1px dashed var(--border);
+      background: var(--bg);
+      opacity: 0.65;
+    }
+
+    /* =========================================================================
+       Personnel Watch (Today Clean Cards + Earlier Native <details>)
+       ========================================================================= */
     .personnel-list {
-      background: var(--paper);
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      background: var(--surface);
+      border-radius: var(--radius);
       overflow: hidden;
     }
 
     .personnel-item {
-      padding: 13px 16px;
+      padding: 16px 20px;
       border-bottom: 1px solid var(--border);
     }
-    .personnel-item:last-child {
-      border-bottom: none;
-    }
+    .personnel-item:last-child { border-bottom: none; }
 
-    .personnel-top {
+    .personnel-row {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 7px;
-      margin-bottom: 5px;
-    }
-
-    .badge-new {
-      background: var(--red);
-      color: #ffffff;
-      font-size: 10.5px;
-      font-weight: 700;
-      padding: 1px 6px;
-      border-radius: 3px;
-      letter-spacing: 0.04em;
+      align-items: baseline;
+      gap: 10px;
     }
 
     .badge-region {
-      background: #edf3fa;
-      color: var(--accent);
+      background: var(--region-bg);
+      color: var(--region-ink);
       font-size: 11.5px;
       font-weight: 600;
-      padding: 1px 7px;
-      border-radius: 4px;
-    }
-
-    .badge-rank {
-      background: var(--amber-bg);
-      color: var(--amber);
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 1px 7px;
-      border-radius: 4px;
-    }
-
-    .badge-mode {
-      font-size: 11px;
-      color: var(--ink-subtle);
-      border: 1px solid var(--border);
-      padding: 0px 6px;
-      border-radius: 4px;
-    }
-
-    .personnel-date {
-      margin-left: auto;
-      font-size: 12px;
-      color: var(--ink-subtle);
-      font-variant-numeric: tabular-nums;
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .personnel-headline {
       font-size: 15px;
-      font-weight: 650;
+      font-weight: 600;
       color: var(--ink);
-      margin: 2px 0;
     }
 
     .personnel-detail {
+      margin: 6px 0 0;
       font-size: 13.5px;
       color: var(--ink-muted);
-      margin: 3px 0 0;
-    }
-
-    .personnel-source {
-      margin-top: 5px;
-      font-size: 12px;
-      color: var(--ink-subtle);
     }
 
     .empty-state {
-      background: var(--paper);
-      border: 1px dashed var(--border-strong);
-      border-radius: 8px;
-      padding: 20px;
-      text-align: center;
-      color: var(--ink-muted);
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      color: var(--ink-subtle);
       font-size: 13.5px;
     }
 
-    /* Health Table */
-    .table-wrap {
-      background: var(--paper);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow-x: auto;
+    .earlier-details {
+      margin-top: 10px;
+      background: var(--surface);
+      border-radius: var(--radius);
+      overflow: hidden;
     }
 
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12.8px;
-    }
-
-    th, td {
-      padding: 8px 12px;
-      text-align: left;
-      border-bottom: 1px solid var(--border);
-    }
-
-    th {
-      background: var(--paper-soft);
-      font-weight: 650;
+    .earlier-summary {
+      cursor: pointer;
+      padding: 12px 18px;
+      font-size: 13px;
+      font-weight: 500;
       color: var(--ink-muted);
-      white-space: nowrap;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      user-select: none;
+    }
+    .earlier-summary::-webkit-details-marker { display: none; }
+    .earlier-summary::before {
+      content: "▸";
+      color: var(--ink-subtle);
+      flex-shrink: 0;
+    }
+    .earlier-details[open] .earlier-summary::before { content: "▾"; }
+    .earlier-details[open] .earlier-summary {
+      border-bottom: 1px solid var(--border);
+      color: var(--ink);
     }
 
-    tr:last-child td {
-      border-bottom: none;
+    .earlier-compact-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
     }
 
-    .status-ok { color: var(--green); font-weight: 650; }
-    .status-degraded { color: var(--amber); font-weight: 650; }
-    .status-error { color: var(--red); font-weight: 650; }
+    .earlier-row {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border-soft);
+      font-size: 13.5px;
+    }
+    .earlier-row:last-child { border-bottom: none; }
 
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    .earlier-date {
       font-size: 12px;
+      color: var(--ink-subtle);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      min-width: 44px;
+      flex-shrink: 0;
     }
 
+    .earlier-title {
+      flex: 1;
+      color: var(--ink);
+    }
+
+    /* =========================================================================
+       Footer + Collapsible Source Health (Zero Clutter)
+       ========================================================================= */
     footer {
-      margin-top: 34px;
-      padding-top: 16px;
-      border-top: 1px solid var(--border-strong);
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
       font-size: 12.5px;
       color: var(--ink-subtle);
+    }
+
+    .footer-bar {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      gap: 8px;
+      align-items: center;
+      gap: 10px;
     }
 
-    @media (max-width: 640px) {
-      .container { padding: 14px 12px 36px; }
-      .masthead { padding: 16px; }
-      .date-block { text-align: left; }
-      .charts-grid { grid-template-columns: 1fr; }
+    .health-details {
+      margin-top: 12px;
+    }
+
+    .health-summary {
+      cursor: pointer;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-subtle);
+      user-select: none;
+    }
+    .health-summary::-webkit-details-marker { display: none; }
+    .health-summary:hover { color: var(--ink-muted); }
+
+    .dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .dot-ok { background: var(--green); }
+    .dot-warn { background: var(--amber); }
+    .dot-err { background: var(--red); }
+
+    .table-wrap {
+      margin-top: 12px;
+      background: var(--surface);
+      border-radius: var(--radius);
+      overflow-x: auto;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 8px 14px; text-align: left; border-bottom: 1px solid var(--border-soft); }
+    th { font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+
+    .status-ok { color: var(--green); font-weight: 600; }
+    .status-degraded { color: var(--amber); font-weight: 600; }
+    .status-error { color: var(--red); font-weight: 600; }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 720px) {
+      .container { padding: 20px 16px 48px; }
       .kpi-grid { grid-template-columns: 1fr; }
+      .trend-pair-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <header class="masthead">
-      <div class="masthead-top">
-        <div>
-          <h1 class="brand-title">{{ site.title }}</h1>
-          <p class="brand-sub">{{ site.subtitle }}</p>
-        </div>
-        <div class="date-block">
-          <div class="date-main">{{ briefing_date }}</div>
-          <div class="date-sub">{{ weekday_zh }} · {{ up_color_label }}</div>
-        </div>
-      </div>
-
-      <div class="meta-strip">
-        <span class="meta-pill">
-          <span class="dot dot-ok"></span>
-          数值追踪 <strong>{{ summary_stats.metrics_ok }}</strong> 项
-        </span>
-        <span class="meta-pill">
-          <span class="dot {% if summary_stats.new_personnel > 0 %}dot-warn{% else %}dot-ok{% endif %}"></span>
-          今日新增人事 <strong>{{ summary_stats.new_personnel }}</strong> 条
-        </span>
-        <span class="meta-pill">
-          <span class="dot {% if summary_stats.error_sources > 0 %}dot-err{% elif summary_stats.degraded_sources > 0 %}dot-warn{% else %}dot-ok{% endif %}"></span>
-          数据源可达 <strong>{{ summary_stats.ok_sources + summary_stats.degraded_sources }}/{{ summary_stats.total_sources }}</strong>
-        </span>
-        <span class="meta-pill">
-          提取引擎：<strong>{{ ai_model }}</strong>
-        </span>
-      </div>
-
-      <nav class="nav-bar" aria-label="页面导航">
-        <div class="nav-links">
-          {% for sec in market_sections %}
-            <a href="#group-{{ sec.id }}">{{ sec.name }}</a>
-          {% endfor %}
-          {% if trend_charts %}
-            <a href="#trend-charts">30 日走势</a>
-          {% endif %}
-          {% for psec in personnel_sections %}
-            <a href="#personnel-{{ psec.scope }}">{{ psec.title }}</a>
-          {% endfor %}
-          <a href="#source-health">采集状态</a>
-        </div>
-        <div class="archive-nav">
-          {% if is_archive_page %}
-            <a class="btn-link" href="{{ root_prefix }}index.html">最新一期</a>
-          {% endif %}
-          {% if prev_date %}
-            <a class="btn-link" href="{{ root_prefix }}archive/{{ prev_date }}.html">← {{ prev_date }}</a>
-          {% endif %}
-          {% if next_date %}
-            <a class="btn-link" href="{{ root_prefix }}archive/{{ next_date }}.html">{{ next_date }} →</a>
-          {% endif %}
-          <a class="btn-link" href="{{ root_prefix }}archive/index.html">往期归档</a>
-        </div>
+    <header class="topbar">
+      <h1 class="brand">每日简报</h1>
+      <nav class="nav" aria-label="导航">
+        <a href="#group-indices">指数</a>
+        <a href="#group-ai_giants">AI</a>
+        <a href="#group-voyager_partners">Voyager</a>
+        {% if trend_groups %}<a href="#trend-charts">走势</a>{% endif %}
+        <a href="#personnel-national_vice_ministerial">全国任免</a>
+        <a href="#personnel-hunan_local">湖南任免</a>
       </nav>
+      <div class="topbar-right">
+        <span class="date-tag">{{ briefing_date }}</span>
+        {% if is_archive_page %}
+          <a class="nav-btn" href="{{ root_prefix }}index.html">最新</a>
+        {% endif %}
+        {% if prev_date %}
+          <a class="nav-btn" href="{{ root_prefix }}archive/{{ prev_date }}.html">←</a>
+        {% endif %}
+        {% if next_date %}
+          <a class="nav-btn" href="{{ root_prefix }}archive/{{ next_date }}.html">→</a>
+        {% endif %}
+        <a class="nav-btn" href="{{ root_prefix }}archive/index.html">归档</a>
+      </div>
     </header>
 
     {% for sec in market_sections %}
     <section class="section" id="group-{{ sec.id }}">
-      <div class="section-head">
-        <h2 class="section-title">{{ sec.name }}</h2>
-        <span class="section-desc">{{ sec.description }}</span>
-      </div>
-      {% if sec.note %}
-      <p class="group-note">{{ sec.note }}</p>
-      {% endif %}
+      <h2 class="section-title">{{ sec.name }}</h2>
       <div class="kpi-grid">
         {% for card in sec.cards %}
         <article class="kpi-card">
-          <div class="kpi-head">
-            <div>
-              <div class="kpi-name">{{ card.name }}</div>
-              <div class="kpi-symbol">{{ card.symbol }}</div>
-            </div>
-            {% if card.market_tag %}
-              <span class="tag">{{ card.market_tag }}</span>
-            {% endif %}
-          </div>
-
-          <div class="kpi-value-row">
-            <div>
-              <span class="kpi-value">{{ card.value_fmt }}</span>
-              {% if card.currency or card.unit %}
-                <span class="kpi-currency">{{ card.currency or card.unit }}</span>
-              {% endif %}
-            </div>
+          <div class="kpi-top">
+            <span class="kpi-name">{{ card.name }}</span>
             <span class="delta-pill {{ card.delta_class }}">{{ card.change_pct_fmt }}</span>
           </div>
+
+          <div class="kpi-value">{{ card.value_fmt }}</div>
 
           <div class="kpi-spark">
             {{ card.sparkline_svg | safe }}
           </div>
 
-          <div class="kpi-foot">
-            <span>日变动 {{ card.change_abs_fmt }}</span>
-            <span>
-              {% if card.has_data %}
-                {% if card.period_pct_fmt %}
-                  {{ card.period_days }}日 {{ card.period_pct_fmt }} ·
-                {% endif %}
-                {{ card.trade_date }}
-              {% else %}
-                获取失败
-              {% endif %}
+          <div class="kpi-periods">
+            <span class="kpi-p">
+              <span class="kpi-p-lbl">{{ site.trend_days }}日</span>
+              <span class="kpi-p-val {{ card.pct_30d_class }}">{{ card.pct_30d_fmt }}</span>
+            </span>
+            <span class="kpi-p">
+              <span class="kpi-p-lbl">{{ site.long_trend_years }}年</span>
+              <span class="kpi-p-val {{ card.pct_5y_class }}">{% if card.has_5y %}{{ card.pct_5y_fmt }}{% endif %}</span>
             </span>
           </div>
         </article>
@@ -619,58 +617,73 @@
     </section>
     {% endfor %}
 
-    {% if trend_charts %}
+    {% if trend_groups %}
     <section class="section" id="trend-charts">
-      <div class="section-head">
-        <h2 class="section-title">历史走势细览（近 {{ site.trend_days }} 个数据点）</h2>
-        <span class="section-desc">纯内联 SVG 矢量渲染 · 零 JS · 支持离线与邮件转发</span>
-      </div>
-      <div class="charts-grid">
-        {% for ch in trend_charts %}
-        <div class="chart-card">
-          <div class="chart-head">
-            <div>
-              <span class="chart-title">{{ ch.name }}</span>
-              <span class="kpi-symbol"> {{ ch.symbol }}</span>
+      <h2 class="section-title">
+        走势对比
+        <span class="section-count">{{ site.trend_days }}日 / {{ site.long_trend_years }}年</span>
+      </h2>
+
+      {% for tg in trend_groups %}
+      <h3 class="trend-group-label">{{ tg.name }}</h3>
+      <div class="trend-stack">
+        {% for ch in tg.charts %}
+        <article class="trend-pair-card">
+          <div class="trend-pair-head">
+            <span class="chart-title">{{ ch.name }}</span>
+            <span class="chart-price">{{ ch.value_fmt }}</span>
+          </div>
+
+          <div class="trend-pair-grid">
+            <div class="trend-pane">
+              <div class="trend-pane-head">
+                <span>{{ site.trend_days }}日</span>
+                {% if ch.pct_30d_fmt %}
+                  <span class="delta-pill {{ ch.pct_30d_class }}" style="padding:1px 6px;font-size:11.5px;">{{ ch.pct_30d_fmt }}</span>
+                {% endif %}
+              </div>
+              {% if ch.svg_30d %}
+                {{ ch.svg_30d | safe }}
+              {% else %}
+                <div class="trend-blank" aria-label="暂无数据"></div>
+              {% endif %}
             </div>
-            <div class="chart-sub">
-              最新 <strong>{{ ch.value_fmt }}</strong> {{ ch.currency }}
-              · 区间 <span class="delta-pill {{ ch.period_delta_class }}" style="padding:1px 5px;font-size:11px;">{{ ch.period_pct_fmt }}</span>
+
+            <div class="trend-pane">
+              <div class="trend-pane-head">
+                <span>{{ site.long_trend_years }}年</span>
+                {% if ch.has_5y and ch.pct_5y_fmt %}
+                  <span class="delta-pill {{ ch.pct_5y_class }}" style="padding:1px 6px;font-size:11.5px;">{{ ch.pct_5y_fmt }}</span>
+                {% endif %}
+              </div>
+              {% if ch.has_5y and ch.svg_5y %}
+                {{ ch.svg_5y | safe }}
+              {% else %}
+                <div class="trend-blank" aria-label="不足五年留空"></div>
+              {% endif %}
             </div>
           </div>
-          {{ ch.svg | safe }}
-        </div>
+        </article>
         {% endfor %}
       </div>
+      {% endfor %}
     </section>
     {% endif %}
 
     {% for psec in personnel_sections %}
     <section class="section" id="personnel-{{ psec.scope }}">
-      <div class="section-head">
-        <h2 class="section-title">{{ psec.title }}</h2>
-        <span class="section-desc">近 {{ site.personnel_lookback_days }} 天去重展示 · 今日新增 {{ psec.new_count }} 条</span>
-      </div>
-      {% if psec.description %}
-      <p class="group-note">{{ psec.description }}</p>
-      {% endif %}
+      <h2 class="section-title">
+        {{ psec.title }}
+        <span class="section-count">今日 {{ psec.today_count }}</span>
+      </h2>
 
-      {% if psec.events %}
+      {% if psec.today_events %}
       <div class="personnel-list">
-        {% for ev in psec.events %}
+        {% for ev in psec.today_events %}
         <article class="personnel-item">
-          <div class="personnel-top">
-            {% if ev.is_new %}
-              <span class="badge-new">NEW</span>
-            {% endif %}
+          <div class="personnel-row">
             <span class="badge-region">{{ ev.sub_region or ev.scope_label }}</span>
-            <span class="badge-rank">{{ ev.rank_level }}</span>
-            <span class="badge-mode">{{ 'AI 提取' if ev.extracted_by == 'ai' else '规则提取' }}</span>
-            <span class="personnel-date">{{ ev.published_date or ev.first_seen_date }}</span>
-          </div>
-
-          <div class="personnel-headline">
-            <a href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
+            <a class="personnel-headline" href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
               {% if ev.person_name and ev.person_name != '详见公告' %}
                 {{ ev.person_name }}：{{ ev.title_change }}
               {% else %}
@@ -678,77 +691,85 @@
               {% endif %}
             </a>
           </div>
-
           {% if ev.summary and ev.summary != ev.headline %}
           <p class="personnel-detail">{{ ev.summary }}</p>
           {% endif %}
-
-          <div class="personnel-source">
-            来源：{{ ev.source_name }} · 首次收录：{{ ev.first_seen_date }}
-          </div>
         </article>
         {% endfor %}
       </div>
       {% else %}
-      <div class="empty-state">
-        近 {{ site.personnel_lookback_days }} 天内暂未匹配到符合门槛的新增任免公告（可在下方「采集状态」核查各政务站点连通情况）。
-      </div>
+      <div class="empty-state">今日暂无新任免</div>
+      {% endif %}
+
+      {% if psec.earlier_events %}
+      <details class="earlier-details">
+        <summary class="earlier-summary">往期任免（{{ psec.earlier_count }}）</summary>
+        <ul class="earlier-compact-list">
+          {% for ev in psec.earlier_events %}
+          <li class="earlier-row">
+            <span class="earlier-date">{{ (ev.published_date or ev.first_seen_date)[5:] }}</span>
+            <span class="badge-region">{{ ev.sub_region or ev.scope_label }}</span>
+            <a class="earlier-title" href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">
+              {% if ev.person_name and ev.person_name != '详见公告' %}
+                {{ ev.person_name }}：{{ ev.title_change }}
+              {% else %}
+                {{ ev.headline }}
+              {% endif %}
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
       {% endif %}
     </section>
     {% endfor %}
 
-    <section class="section" id="source-health">
-      <div class="section-head">
-        <h2 class="section-title">数据源采集状态</h2>
-        <span class="section-desc">单源独立容错 · 任一站点超时不阻塞整份简报构建</span>
-      </div>
-      {% if run_logs %}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>数据源</th>
-              <th>分类</th>
-              <th>状态</th>
-              <th>采集引擎</th>
-              <th>条数</th>
-              <th>耗时</th>
-              <th>备注</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for log in run_logs %}
-            <tr>
-              <td>{{ log.source_name }}</td>
-              <td>{{ log.category }}</td>
-              <td>
-                {% if log.status == 'ok' %}
-                  <span class="status-ok">正常</span>
-                {% elif log.status == 'degraded' %}
-                  <span class="status-degraded">正常(无匹配)</span>
-                {% else %}
-                  <span class="status-error">失败</span>
-                {% endif %}
-              </td>
-              <td class="mono">{{ log.fetcher_used or '—' }}</td>
-              <td class="mono">{{ log.items_count }}</td>
-              <td class="mono">{{ log.duration_ms }}ms</td>
-              <td>{{ log.message or '—' }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <div class="empty-state">暂无当日采集日志。</div>
-      {% endif %}
-    </section>
-
     <footer>
-      <div>生成时间：{{ generated_at }}（{{ site.timezone }}）· 数据持久层：SQLite (`data/briefing.db`)</div>
-      <div>
-        <a href="{{ root_prefix }}archive/index.html">查看全部往期简报 →</a>
+      <div class="footer-bar">
+        <span>{{ briefing_date }} · {{ up_color_label }}</span>
+        <a href="{{ root_prefix }}archive/index.html">全部归档 →</a>
       </div>
+
+      {% if run_logs %}
+      <details class="health-details" id="source-health">
+        <summary class="health-summary">
+          <span class="dot {% if summary_stats.error_sources > 0 %}dot-err{% elif summary_stats.degraded_sources > 0 %}dot-warn{% else %}dot-ok{% endif %}"></span>
+          数据源 {{ summary_stats.ok_sources + summary_stats.degraded_sources }}/{{ summary_stats.total_sources }} · {{ ai_model }} ▸
+        </summary>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>数据源</th>
+                <th>状态</th>
+                <th>引擎</th>
+                <th>条数</th>
+                <th>备注</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for log in run_logs %}
+              <tr>
+                <td>{{ log.source_name }}</td>
+                <td>
+                  {% if log.status == 'ok' %}
+                    <span class="status-ok">正常</span>
+                  {% elif log.status == 'degraded' %}
+                    <span class="status-degraded">无新增</span>
+                  {% else %}
+                    <span class="status-error">失败</span>
+                  {% endif %}
+                </td>
+                <td class="mono">{{ log.fetcher_used or '—' }}</td>
+                <td class="mono">{{ log.items_count }}</td>
+                <td>{{ log.message or '—' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {% endif %}
     </footer>
   </div>
 </body>

@@ -38,3 +38,19 @@ def test_svg_handles_empty_single_flat_and_multi_points() -> None:
     svg = render_trend_chart_svg(pts, title="NVDA", color=COLOR_UP_RED, unit="USD")
     assert "<script" not in svg.lower()
     assert "100.00" in svg and "112.50" in svg
+
+
+def test_multi_year_downsampling_and_year_ticks() -> None:
+    from datetime import date, timedelta
+
+    base = date(2021, 12, 24)
+    pts = [
+        MetricSeriesPoint(date=(base + timedelta(days=i)).isoformat(), value=100.0 + (i % 50))
+        for i in range(0, 1826, 2)
+    ]
+    svg = render_trend_chart_svg(pts, title="SP500 5Y", color=COLOR_UP_RED, multi_year=True)
+    assert "<polyline" in svg
+    assert "2021-12" in svg
+    assert "2026-12" in svg
+    assert len(svg) < 12000
+

@@ -72,9 +72,10 @@ def test_render_static_site_produces_zero_js_html_and_archives(tmp_path: Path) -
     assert "<script" not in archive_day_html.lower()
     assert "<script" not in archive_idx_html.lower()
 
-    # Contains inline SVG charts and real content
+    # Contains inline SVG charts, real content, and blank 5y slot for <5y history
     assert "<svg" in index_html
     assert "英伟达 NVIDIA" in index_html
     assert "测试干部" in index_html
+    assert "不足五年留空" in index_html
     assert "archive/2026-12-24.html" in index_html or "2026-12-24.html" in archive_idx_html
     assert (cfg.dist_dir / ".nojekyll").exists()

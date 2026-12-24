@@ -81,3 +81,53 @@ def test_personnel_deduplication_and_ai_upgrade(tmp_path: Path) -> None:
         assert events[0]["extracted_by"] == "ai"
         assert events[0]["summary"] == "AI 精准摘要"
         assert events[0]["is_new"] is False
+
+
+def test_five_year_window_requires_full_span(tmp_path: Path) -> None:
+    db_file = tmp_path / "test_5y.db"
+    with BriefingStorage(db_file) as store:
+        store.upsert_metric_meta(
+            metric_id="sp500",
+            name="标普 500",
+            group_id="indices",
+            group_name="核心市场指数",
+            symbol="^GSPC",
+        )
+        store.upsert_metric_meta(
+            metric_id="ant",
+            name="Anthropic",
+            group_id="ai_giants",
+            group_name="AI 核心巨头",
+            symbol="ANT",
+        )
+        store.upsert_metric_values_bulk(
+            metric_id="sp500",
+            history=[
+                ("2020-12-24", 3700.0),
+                ("2021-12-23", 4725.0),
+                ("2024-06-24", 5447.0),
+                ("2026-11-24", 7300.0),
+                ("2026-12-24", 7428.0),
+            ],
+        )
+        store.upsert_metric_values_bulk(
+            metric_id="ant",
+            history=[
+                ("2026-11-19", 95.0),
+                ("2026-12-24", 159.0),
+            ],
+        )
+
+        pts_5y_sp, has_5y_sp = store.get_metric_series_by_window(
+            "sp500", end_date="2026-12-24", calendar_days=5 * 365 + 1, require_full_span=True
+        )
+        assert has_5y_sp is True
+        assert pts_5y_sp[0].date == "2021-12-23"
+        assert pts_5y_sp[-1].date == "2026-12-24"
+
+        pts_5y_ant, has_5y_ant = store.get_metric_series_by_window(
+            "ant", end_date="2026-12-24", calendar_days=5 * 365 + 1, require_full_span=True
+        )
+        assert has_5y_ant is False
+        assert pts_5y_ant == []
+

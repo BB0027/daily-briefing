@@ -50,32 +50,55 @@ def build_view_context(
     weekday_zh = WEEKDAYS_ZH[dt.weekday()]
 
     up_color = config.site.up_color
+    theme_name = config.site.theme
     trend_days = config.site.trend_days
+    long_years = config.site.long_trend_years
+    long_calendar_days = long_years * 365 + 1
 
     market_sections: list[dict[str, Any]] = []
-    trend_charts: list[dict[str, Any]] = []
+    trend_groups: list[dict[str, Any]] = []
     total_metrics_ok = 0
 
     for group in config.market_groups:
         cards: list[dict[str, Any]] = []
+        group_trends: list[dict[str, Any]] = []
         for item in group.items:
-            series = storage.get_metric_series(
+            series_30d, _ = storage.get_metric_series_by_window(
                 item.id,
                 end_date=briefing_date,
-                limit_days=trend_days,
+                calendar_days=trend_days,
+                require_full_span=False,
             )
-            latest = series[-1] if series else None
+            series_5y, has_5y = storage.get_metric_series_by_window(
+                item.id,
+                end_date=briefing_date,
+                calendar_days=long_calendar_days,
+                require_full_span=True,
+            )
+            latest = series_30d[-1] if series_30d else storage.get_latest_metric_on_or_before(item.id, briefing_date)
             if latest is not None:
                 total_metrics_ok += 1
-                color = pick_trend_color(latest.change_pct, up_color=up_color)
+                pct_30d: float | None = None
+                if len(series_30d) >= 2 and series_30d[0].value != 0:
+                    pct_30d = ((series_30d[-1].value - series_30d[0].value) / series_30d[0].value) * 100.0
+
+                pct_5y: float | None = None
+                if has_5y and len(series_5y) >= 2 and series_5y[0].value != 0:
+                    pct_5y = ((series_5y[-1].value - series_5y[0].value) / series_5y[0].value) * 100.0
+                else:
+                    has_5y = False
+                    series_5y = []
+
                 sparkline = render_sparkline_svg(
-                    series,
-                    color=color,
+                    series_30d if series_30d else [latest],
+                    color=pick_trend_color(
+                        pct_30d if pct_30d is not None else latest.change_pct,
+                        up_color=up_color,
+                        theme_name=theme_name,
+                    ),
                     label=f"{item.name} ({item.symbol})",
+                    theme_name=theme_name,
                 )
-                period_pct: float | None = None
-                if len(series) >= 2 and series[0].value != 0:
-                    period_pct = ((series[-1].value - series[0].value) / series[0].value) * 100.0
 
                 card = {
                     "id": item.id,
@@ -88,8 +111,11 @@ def build_view_context(
                     "value_fmt": format_number(latest.value),
                     "change_abs_fmt": _format_signed(latest.change_abs),
                     "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
-                    "period_pct_fmt": _format_signed(period_pct, is_pct=True) if period_pct is not None else None,
-                    "period_days": len(series),
+                    "pct_30d_fmt": _format_signed(pct_30d, is_pct=True) if pct_30d is not None else "",
+                    "pct_30d_class": _delta_css_class(pct_30d, up_color=up_color),
+                    "has_5y": has_5y,
+                    "pct_5y_fmt": _format_signed(pct_5y, is_pct=True) if (has_5y and pct_5y is not None) else "",
+                    "pct_5y_class": _delta_css_class(pct_5y, up_color=up_color),
                     "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                     "trade_date": latest.trade_date or latest.date,
                     "is_stale": (latest.date < briefing_date),
@@ -97,29 +123,48 @@ def build_view_context(
                 }
                 cards.append(card)
 
-                if len(series) >= 2:
-                    trend_charts.append(
+                if len(series_30d) >= 2 or has_5y:
+                    svg_30d = (
+                        render_trend_chart_svg(
+                            series_30d,
+                            title=f"{item.name} ({item.symbol}) 近 {trend_days} 日",
+                            color=pick_trend_color(pct_30d, up_color=up_color, theme_name=theme_name),
+                            unit=item.currency or item.unit,
+                            multi_year=False,
+                            theme_name=theme_name,
+                        )
+                        if len(series_30d) >= 2
+                        else ""
+                    )
+                    svg_5y = (
+                        render_trend_chart_svg(
+                            series_5y,
+                            title=f"{item.name} ({item.symbol}) 近 {long_years} 年",
+                            color=pick_trend_color(pct_5y, up_color=up_color, theme_name=theme_name),
+                            unit=item.currency or item.unit,
+                            multi_year=True,
+                            theme_name=theme_name,
+                        )
+                        if (has_5y and len(series_5y) >= 2)
+                        else ""
+                    )
+                    group_trends.append(
                         {
                             "id": item.id,
                             "name": item.name,
                             "symbol": item.symbol,
-                            "group_name": group.name,
                             "market_tag": item.market_tag,
                             "value_fmt": format_number(latest.value),
                             "currency": item.currency,
                             "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
-                            "period_pct_fmt": _format_signed(period_pct, is_pct=True)
-                            if period_pct is not None
-                            else "—",
                             "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
-                            "period_delta_class": _delta_css_class(period_pct, up_color=up_color),
-                            "points_count": len(series),
-                            "svg": render_trend_chart_svg(
-                                series,
-                                title=f"{item.name} ({item.symbol})",
-                                color=pick_trend_color(period_pct, up_color=up_color),
-                                unit=item.currency or item.unit,
-                            ),
+                            "pct_30d_fmt": _format_signed(pct_30d, is_pct=True) if pct_30d is not None else "",
+                            "pct_30d_class": _delta_css_class(pct_30d, up_color=up_color),
+                            "svg_30d": svg_30d,
+                            "has_5y": has_5y,
+                            "pct_5y_fmt": _format_signed(pct_5y, is_pct=True) if (has_5y and pct_5y is not None) else "",
+                            "pct_5y_class": _delta_css_class(pct_5y, up_color=up_color),
+                            "svg_5y": svg_5y,
                         }
                     )
             else:
@@ -135,12 +180,15 @@ def build_view_context(
                         "value_fmt": "暂无数据",
                         "change_abs_fmt": "—",
                         "change_pct_fmt": "—",
-                        "period_pct_fmt": None,
-                        "period_days": 0,
+                        "pct_30d_fmt": "",
+                        "pct_30d_class": "delta-flat",
+                        "has_5y": False,
+                        "pct_5y_fmt": "",
+                        "pct_5y_class": "delta-flat",
                         "delta_class": "delta-flat",
                         "trade_date": "—",
                         "is_stale": True,
-                        "sparkline_svg": render_sparkline_svg([], label=item.name),
+                        "sparkline_svg": render_sparkline_svg([], label=item.name, theme_name=theme_name),
                     }
                 )
 
@@ -153,6 +201,14 @@ def build_view_context(
                 "cards": cards,
             }
         )
+        if group_trends:
+            trend_groups.append(
+                {
+                    "id": group.id,
+                    "name": group.name,
+                    "charts": group_trends,
+                }
+            )
 
     # Custom metrics section (if any configured & enabled)
     enabled_custom = [cm for cm in config.custom_metrics if cm.enabled]
@@ -163,7 +219,7 @@ def build_view_context(
             latest = series[-1] if series else None
             if latest is not None:
                 total_metrics_ok += 1
-                color = pick_trend_color(latest.change_pct, up_color=up_color)
+                color = pick_trend_color(latest.change_pct, up_color=up_color, theme_name=theme_name)
                 custom_cards.append(
                     {
                         "id": cm.id,
@@ -176,12 +232,17 @@ def build_view_context(
                         "value_fmt": format_number(latest.value),
                         "change_abs_fmt": _format_signed(latest.change_abs),
                         "change_pct_fmt": _format_signed(latest.change_pct, is_pct=True),
-                        "period_pct_fmt": None,
-                        "period_days": len(series),
+                        "pct_30d_fmt": "",
+                        "pct_30d_class": "delta-flat",
+                        "has_5y": False,
+                        "pct_5y_fmt": "",
+                        "pct_5y_class": "delta-flat",
                         "delta_class": _delta_css_class(latest.change_pct, up_color=up_color),
                         "trade_date": latest.date,
                         "is_stale": (latest.date < briefing_date),
-                        "sparkline_svg": render_sparkline_svg(series, color=color, label=cm.name),
+                        "sparkline_svg": render_sparkline_svg(
+                            series, color=color, label=cm.name, theme_name=theme_name
+                        ),
                     }
                 )
         if custom_cards:
@@ -195,26 +256,41 @@ def build_view_context(
                 }
             )
 
-    # Personnel sections
+    # Personnel sections: split strictly into today vs earlier (collapsed)
     personnel_sections: list[dict[str, Any]] = []
-    new_personnel_total = 0
+    today_personnel_total = 0
+    earlier_personnel_total = 0
     for scope_key, meta in config.personnel_scopes.items():
         events = storage.get_personnel_events(
             scope=scope_key,
             as_of_date=briefing_date,
             lookback_days=config.site.personnel_lookback_days,
             only_threshold=True,
-            limit=30,
+            limit=40,
         )
-        new_cnt = sum(1 for ev in events if ev["is_new"])
-        new_personnel_total += new_cnt
+        today_events: list[dict[str, Any]] = []
+        earlier_events: list[dict[str, Any]] = []
+        for ev in events:
+            pub = ev.get("published_date")
+            is_today = (pub == briefing_date) if pub else (ev.get("first_seen_date") == briefing_date)
+            ev["is_today"] = is_today
+            if is_today:
+                today_events.append(ev)
+            else:
+                earlier_events.append(ev)
+
+        today_personnel_total += len(today_events)
+        earlier_personnel_total += len(earlier_events)
         personnel_sections.append(
             {
                 "scope": scope_key,
                 "title": meta.get("title", scope_key),
                 "description": meta.get("description", ""),
                 "events": events,
-                "new_count": new_cnt,
+                "today_events": today_events,
+                "earlier_events": earlier_events,
+                "today_count": len(today_events),
+                "earlier_count": len(earlier_events),
             }
         )
 
@@ -244,12 +320,13 @@ def build_view_context(
         "ai_enabled": config.ai.enabled,
         "ai_model": config.ai.model if config.ai.enabled else "规则模式（未配置 AI_API_KEY）",
         "market_sections": market_sections,
-        "trend_charts": trend_charts,
+        "trend_groups": trend_groups,
         "personnel_sections": personnel_sections,
         "run_logs": run_logs,
         "summary_stats": {
             "metrics_ok": total_metrics_ok,
-            "new_personnel": new_personnel_total,
+            "today_personnel": today_personnel_total,
+            "earlier_personnel": earlier_personnel_total,
             "ok_sources": ok_sources,
             "degraded_sources": degraded_sources,
             "error_sources": error_sources,
