@@ -975,6 +975,9 @@ def fetch_mof_broad_fiscal_yoy(
             candidates: list[tuple[str, str]] = []
             if max_pages > 0:
                 page0 = _collect_index_candidates(client, 0, seen_urls)
+                if not page0:
+                    time.sleep(0.3)
+                    page0 = _collect_index_candidates(client, 0, seen_urls)
                 candidates.extend(page0)
                 page0_has_known = any(d in known for d, _ in page0)
                 if max_pages > 1 and (len(known) < 10 or not page0_has_known):
@@ -1023,6 +1026,17 @@ def fetch_mof_broad_fiscal_yoy(
         err = str(exc)
 
     ms = int((time.monotonic() - t0) * 1000)
+    if not points and len(known) >= 10:
+        return {
+            "macro_broad_fiscal_yoy": MacroFetchResult(
+                metric_id="macro_broad_fiscal_yoy",
+                ok=True,
+                history=[],
+                fetcher_used="mof-cache",
+                duration_ms=ms,
+                note=f"财政部页面临时不可用，沿用历史缓存{f' ({err})' if err else ''}",
+            )
+        }
     return {
         "macro_broad_fiscal_yoy": _build_result(
             "macro_broad_fiscal_yoy",

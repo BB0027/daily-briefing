@@ -249,6 +249,30 @@ def test_macro_pboc_mof_bpi_cfets_optimizations(monkeypatch: pytest.MonkeyPatch)
     assert mof_res["macro_broad_fiscal_yoy"].ok is True
     assert len(mof_calls) == 1
 
+    # 2b. MOF transient 503 retries page0 once and falls back to mof-cache when >=10 months cached
+    mof_503_calls: list[str] = []
+
+    class _Mof503Client:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def __enter__(self) -> _Mof503Client:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+        def get(self, url: str, **_: Any) -> _FakeResp:
+            mof_503_calls.append(url)
+            return _FakeResp(text="", status_code=503)
+
+    monkeypatch.setattr(macro_mod, "_new_http_client", lambda **kw: _Mof503Client(**kw))
+    mof_503_res = macro_mod.fetch_mof_broad_fiscal_yoy(existing_dates=mof_known, max_pages=2)
+    assert mof_503_res["macro_broad_fiscal_yoy"].ok is True
+    assert mof_503_res["macro_broad_fiscal_yoy"].fetcher_used == "mof-cache"
+    assert mof_503_res["macro_broad_fiscal_yoy"].history == []
+    assert sum(u.endswith("index.htm") for u in mof_503_calls) == 2
+
     # 3. BPI incremental lookback_days=45 makes only 1 request when CHANGERATE_1Y is populated
     bpi_calls: list[dict[str, Any]] = []
 
@@ -429,6 +453,10 @@ def test_web_hard_network_error_skips_playwright_fallback(monkeypatch: pytest.Mo
                 raise httpx.ReadTimeout("timed out")
             if "connect-timeout" in url:
                 raise httpx.ConnectTimeout("connect timed out")
+            if "rate420" in url:
+                return _FakeResp(text="rate limited", status_code=420)
+            if "rate429" in url:
+                return _FakeResp(text="too many requests", status_code=429)
             return _FakeResp(text="blocked", status_code=418)
 
     res_dead = web_mod.fetch_page(
@@ -456,6 +484,24 @@ def test_web_hard_network_error_skips_playwright_fallback(monkeypatch: pytest.Mo
         http_session=_HardErrSession(),  # type: ignore[arg-type]
     )
     assert res_conn_to.ok is False
+    assert pw_calls == 0
+
+    res_420 = web_mod.fetch_page(
+        "https://rate420.example.com/",
+        fallback_playwright=True,
+        browser=_StubBrowser(),  # type: ignore[arg-type]
+        http_session=_HardErrSession(),  # type: ignore[arg-type]
+    )
+    assert res_420.ok is False
+    assert pw_calls == 0
+
+    res_429 = web_mod.fetch_page(
+        "https://rate429.example.com/",
+        fallback_playwright=True,
+        browser=_StubBrowser(),  # type: ignore[arg-type]
+        http_session=_HardErrSession(),  # type: ignore[arg-type]
+    )
+    assert res_429.ok is False
     assert pw_calls == 0
 
     res_418 = web_mod.fetch_page(

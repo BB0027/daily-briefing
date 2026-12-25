@@ -41,10 +41,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: true
+          enable-cache: false
           python-version: "3.12"
-          cache-python: true
-          cache-dependency-glob: "pyproject.toml"
 
       - name: Set up Python 3.12 and dependencies
         run: |

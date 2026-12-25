@@ -32,6 +32,8 @@ HARD_NETWORK_ERROR_TOKENS = (
     "temporary failure in name resolution",
 )
 
+NO_PLAYWRIGHT_FALLBACK_STATUSES = frozenset({404, 410, 420, 429})
+
 DEFAULT_HTTP_HEADERS = {
     "User-Agent": DEFAULT_USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -183,6 +185,7 @@ def fetch_page(
             last_error = "Empty or JS-challenge HTML from httpx"
         else:
             last_error = f"HTTP {status_code}"
+            skip_pw_fallback = status_code in NO_PLAYWRIGHT_FALLBACK_STATUSES
     except Exception as exc:
         last_error = f"httpx error: {exc}"
         skip_pw_fallback = _is_hard_network_error(exc)
