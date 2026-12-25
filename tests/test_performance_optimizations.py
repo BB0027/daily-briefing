@@ -898,3 +898,80 @@ def test_streaming_personnel_ai_overlaps_slow_fetcher_and_dedups_out_of_order(
         assert "https://example.com/stream-shared" in cached
         assert "https://example.com/stream-noise" in cached
 
+
+def test_personnel_weekly_fetch_interval_skips_until_due(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from daily_briefing.config import load_config
+
+    repo_root = Path(__file__).resolve().parents[1]
+    real_cfg = load_config(config_path="config/sources.yaml", project_root=repo_root)
+    liuyang_cfg = next(s for s in real_cfg.personnel_sources if s.id == "liuyang_gov_rs")
+    assert liuyang_cfg.fetch_interval_days == 7
+
+    cfg = AppConfig(
+        project_root=repo_root,
+        config_path=repo_root / "config" / "sources.yaml",
+        db_path=tmp_path / "weekly.db",
+        dist_dir=tmp_path / "dist_weekly",
+        templates_dir=repo_root / "templates",
+        site=SiteConfig(personnel_lookback_days=14, archive_limit=10),
+        ai=AIConfig(base_url="https://api.example.com/v1", api_key="", model="test-model"),
+        market_groups=[],
+        macro_groups=[],
+        custom_metrics=[],
+        personnel_scopes={"hunan_local": {"title": "湖南", "description": ""}},
+        personnel_sources=[
+            PersonnelSourceConfig(
+                id="liuyang_gov_rs",
+                name="浏阳市政府门户网站 · 人事信息",
+                scope="hunan_local",
+                scope_label="浏阳市",
+                url="http://www.liuyang.gov.cn/zwgk/zfxxgk/fdzdgknr/rsxx/",
+                fetcher="playwright",
+                fetch_interval_days=7,
+            )
+        ],
+    )
+
+    calls = 0
+
+    def _fake_fetch(source: PersonnelSourceConfig, **_: Any) -> tuple[list[RawArticle], WebPageResult]:
+        nonlocal calls
+        calls += 1
+        return [], WebPageResult(ok=False, url=source.url, status_code=418, fetcher_used="playwright", error="HTTP 418")
+
+    monkeypatch.setattr("daily_briefing.pipeline.fetch_personnel_articles", _fake_fetch)
+
+    # Day 0: live fetch runs
+    s1 = run_pipeline(cfg, briefing_date="2026-12-25", skip_playwright=True, only_personnel=True)
+    assert calls == 1
+    assert s1.ok_sources == 0
+
+    # Day 3: skipped as healthy schedule-cache
+    s2 = run_pipeline(cfg, briefing_date="2026-12-28", skip_playwright=True, only_personnel=True)
+    assert calls == 1
+    assert s2.ok_sources == 1
+    with BriefingStorage(cfg.db_path) as store:
+        logs = store.get_latest_run_logs("2026-12-28")
+        assert len(logs) == 1
+        assert logs[0]["status"] == "ok"
+        assert logs[0]["fetcher_used"] == "schedule-cache"
+        assert "2026-12-25" in logs[0]["message"]
+
+    # Day 7: due again, live fetch runs
+    run_pipeline(cfg, briefing_date="2027-01-01", skip_playwright=True, only_personnel=True)
+    assert calls == 2
+
+    # Day 9: skipped again referencing 2027-01-01 (not the earlier skip date)
+    s4 = run_pipeline(cfg, briefing_date="2027-01-03", skip_playwright=True, only_personnel=True)
+    assert calls == 2
+    assert s4.ok_sources == 1
+    with BriefingStorage(cfg.db_path) as store:
+        logs = store.get_latest_run_logs("2027-01-03")
+        assert len(logs) == 1
+        assert logs[0]["status"] == "ok"
+        assert logs[0]["fetcher_used"] == "schedule-cache"
+        assert "2027-01-01" in logs[0]["message"]
+

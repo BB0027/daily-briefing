@@ -157,6 +157,7 @@ class PersonnelSourceConfig:
     ai_mode: str = "ai_personnel"  # "ai_personnel" or "rule_only"
     max_items: int = 10
     encoding: str | None = None
+    fetch_interval_days: int = 1
     enabled: bool = True
 
 
@@ -372,6 +373,7 @@ def load_config(
             ai_mode=ps.get("ai_mode", "ai_personnel"),
             max_items=int(ps.get("max_items", 10)),
             encoding=ps.get("encoding"),
+            fetch_interval_days=max(1, int(ps.get("fetch_interval_days", 1))),
             enabled=bool(ps.get("enabled", True)),
         )
         for ps in raw.get("personnel_sources", [])

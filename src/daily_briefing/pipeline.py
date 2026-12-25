@@ -107,9 +107,33 @@ def run_pipeline(
             else {}
         )
         ai_cached_urls_by_scope: dict[str, set[str]] = {}
+        skipped_personnel_dates: dict[str, str] = {}
+        due_personnel_sources = enabled_personnel_sources
         if not only_markets:
             for scope in {s.scope for s in enabled_personnel_sources}:
                 ai_cached_urls_by_scope[scope] = storage.get_ai_extracted_urls(scope)
+            interval_source_ids = [
+                s.id for s in enabled_personnel_sources if s.fetch_interval_days > 1
+            ]
+            last_fetched_dates = (
+                storage.get_last_fetched_dates(interval_source_ids, as_of_date=run_date)
+                if interval_source_ids
+                else {}
+            )
+            run_dt = date.fromisoformat(run_date)
+            for src in enabled_personnel_sources:
+                if src.fetch_interval_days > 1:
+                    last_d = last_fetched_dates.get(src.id)
+                    if last_d:
+                        try:
+                            days_since = (run_dt - date.fromisoformat(last_d)).days
+                        except ValueError:
+                            days_since = src.fetch_interval_days
+                        if 0 <= days_since < src.fetch_interval_days:
+                            skipped_personnel_dates[src.id] = last_d
+            due_personnel_sources = [
+                s for s in enabled_personnel_sources if s.id not in skipped_personnel_dates
+            ]
 
         # --- Concurrent I/O Track Definitions (zero SQLite access inside worker threads) ---
         market_results: dict[str, tuple[Any, bool, bool]] = {}
@@ -242,7 +266,7 @@ def run_pipeline(
             timings["macro"] = time.monotonic() - t0
 
         def _run_personnel_track() -> None:
-            if not enabled_personnel_sources:
+            if not due_personnel_sources:
                 return
             t_fetch = time.monotonic()
             min_pub_date = (
@@ -252,7 +276,7 @@ def run_pipeline(
 
             # Submit playwright-first sources ahead so headless Chromium boots at t=0
             ordered_sources = sorted(
-                enabled_personnel_sources,
+                due_personnel_sources,
                 key=lambda s: 0 if s.fetcher == "playwright" else 1,
             )
 
@@ -326,7 +350,7 @@ def run_pipeline(
             track_callables.append(_run_markets_track)
             if enabled_macro_items:
                 track_callables.append(_run_macro_track)
-        if not only_markets and enabled_personnel_sources:
+        if not only_markets and due_personnel_sources:
             track_callables.append(_run_personnel_track)
 
         if len(track_callables) == 1:
@@ -577,6 +601,24 @@ def run_pipeline(
             written_ai_keys: set[tuple[str, str]] = set()
             for source in enabled_personnel_sources:
                 total_sources += 1
+                if source.id in skipped_personnel_dates:
+                    last_d = skipped_personnel_dates[source.id]
+                    ok_sources += 1
+                    msg = f"按频次跳过（上次 {last_d}，每 {source.fetch_interval_days} 天一次）"
+                    storage.log_run(
+                        run_id=run_id,
+                        run_date=run_date,
+                        source_id=source.id,
+                        source_name=source.name,
+                        category=source.scope_label,
+                        status="ok",
+                        fetcher_used="schedule-cache",
+                        items_count=0,
+                        duration_ms=0,
+                        message=msg,
+                    )
+                    logger.info("[PERSONNEL CACHE] %s: %s", source.name, msg)
+                    continue
                 articles, page_res, fetch_ms, err_msg = personnel_fetch_results[source.id]
                 if err_msg:
                     storage.log_run(

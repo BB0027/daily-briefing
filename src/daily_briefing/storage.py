@@ -845,6 +845,34 @@ class BriefingStorage:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_last_fetched_dates(
+        self,
+        source_ids: list[str],
+        *,
+        as_of_date: str | None = None,
+    ) -> dict[str, str]:
+        """Return the latest non-skipped run_date per source_id (ignoring schedule-cache skips)."""
+        if not source_ids:
+            return {}
+        placeholders = ",".join("?" for _ in source_ids)
+        params: list[Any] = list(source_ids)
+        date_clause = ""
+        if as_of_date:
+            date_clause = "AND run_date <= ?"
+            params.append(as_of_date)
+        rows = self.conn.execute(
+            f"""
+            SELECT source_id, MAX(run_date) AS last_date
+            FROM run_logs
+            WHERE source_id IN ({placeholders})
+              AND fetcher_used != 'schedule-cache'
+              {date_clause}
+            GROUP BY source_id
+            """,
+            params,
+        ).fetchall()
+        return {str(r["source_id"]): str(r["last_date"]) for r in rows if r["last_date"]}
+
     def record_briefing_day(
         self,
         *,

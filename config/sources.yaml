@@ -805,7 +805,7 @@ personnel_sources:
     scope: "hunan_local"
     scope_label: "浏阳市"
     url: "http://www.liuyang.gov.cn/zwgk/zfxxgk/fdzdgknr/rsxx/"
-    # 浏阳政务网对普通 HTTP 请求返回 418 反爬，直接使用 Playwright 渲染抓取
+    # 浏阳政务网对普通 HTTP 请求返回 418 反爬，使用 Playwright 渲染；每周抓取一次，其余日期跳过以加速每日构建
     fetcher: "playwright"
     fallback_playwright: true
     wait_selector: "a"
@@ -816,4 +816,5 @@ personnel_sources:
     fetch_detail: true
     ai_mode: "ai_personnel"
     max_items: 8
+    fetch_interval_days: 7
     enabled: true
