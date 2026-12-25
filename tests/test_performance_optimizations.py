@@ -219,6 +219,7 @@ def test_macro_pboc_mof_bpi_cfets_optimizations(monkeypatch: pytest.MonkeyPatch)
     assert all(r.ok and r.fetcher_used == "pboc-cache" and r.history == [] for r in pboc_res.values())
     assert not any("2025.html" in u for u in pboc_calls)
     assert not any("xd2026.html" in u for u in pboc_calls)
+    assert not any("flow.htm" in u for u in pboc_calls)
 
     # 2. MOF returns mof-cache and skips index_1.htm and article downloads when all cached
     mof_calls: list[str] = []
@@ -343,7 +344,7 @@ def test_playwright_browser_manager_thread_safety_and_http_418_fast_fail(
 
         def content(self) -> str:
             if self._status == 418:
-                return "<html><body>blocked</body></html>"
+                return "<html><body><script>var blocked=1;</script>blocked</body></html>"
             return "<html><body>" + ("content " * 50) + "</body></html>"
 
         def locator(self, _: str) -> _FakeLocator:
@@ -424,6 +425,10 @@ def test_web_hard_network_error_skips_playwright_fallback(monkeypatch: pytest.Mo
         def get(self, url: str, timeout: float | None = None) -> _FakeResp:
             if "dead" in url:
                 raise httpx.ConnectError("Network is unreachable")
+            if "read-timeout" in url:
+                raise httpx.ReadTimeout("timed out")
+            if "connect-timeout" in url:
+                raise httpx.ConnectTimeout("connect timed out")
             return _FakeResp(text="blocked", status_code=418)
 
     res_dead = web_mod.fetch_page(
@@ -433,6 +438,24 @@ def test_web_hard_network_error_skips_playwright_fallback(monkeypatch: pytest.Mo
         http_session=_HardErrSession(),  # type: ignore[arg-type]
     )
     assert res_dead.ok is False
+    assert pw_calls == 0
+
+    res_read_to = web_mod.fetch_page(
+        "https://read-timeout.example.com/",
+        fallback_playwright=True,
+        browser=_StubBrowser(),  # type: ignore[arg-type]
+        http_session=_HardErrSession(),  # type: ignore[arg-type]
+    )
+    assert res_read_to.ok is False
+    assert pw_calls == 0
+
+    res_conn_to = web_mod.fetch_page(
+        "https://connect-timeout.example.com/",
+        fallback_playwright=True,
+        browser=_StubBrowser(),  # type: ignore[arg-type]
+        http_session=_HardErrSession(),  # type: ignore[arg-type]
+    )
+    assert res_conn_to.ok is False
     assert pw_calls == 0
 
     res_418 = web_mod.fetch_page(
@@ -654,3 +677,178 @@ def test_concurrent_run_pipeline_dedup_empty_ai_and_backfill(
         cached_urls = store.get_ai_extracted_urls("national_vice_ministerial")
         assert "https://example.com/shared-article" in cached_urls
         assert "https://example.com/noise-article" in cached_urls
+
+
+def test_market_lazy_fx_callable(monkeypatch: pytest.MonkeyPatch) -> None:
+    fx_calls = 0
+
+    def _lazy_fx() -> dict[str, float]:
+        nonlocal fx_calls
+        fx_calls += 1
+        return {"USD": 1.0, "HKD": 8.0, "CNY": 7.0}
+
+    class _FakeTicker:
+        def __init__(self, market_cap: float, currency: str) -> None:
+            self.info = {"quoteType": "EQUITY", "marketCap": market_cap, "currency": currency}
+
+    def _fake_yf(symbol: str, period: str = "6y", *, ticker: Any = None) -> tuple[list[tuple[str, float]], Any]:
+        ccy = "HKD" if symbol.endswith(".HK") else "USD"
+        mcap = 800.0 if ccy == "HKD" else 500.0
+        pts = [
+            ("2026-12-18", 10.0),
+            ("2026-12-21", 10.1),
+            ("2026-12-22", 10.2),
+            ("2026-12-23", 10.3),
+            ("2026-12-24", 10.4),
+            ("2026-12-25", 10.5),
+        ]
+        return pts, _FakeTicker(mcap, ccy)
+
+    monkeypatch.setattr(market_mod, "_fetch_yfinance_symbol", _fake_yf)
+
+    usd_item = MarketItemConfig(
+        id="nvda",
+        name="英伟达",
+        symbol="NVDA",
+        currency="USD",
+        is_index=False,
+    )
+    res_usd = market_mod.fetch_market_item(
+        usd_item,
+        period="15d",
+        need_long_history=False,
+        fx_rates=_lazy_fx,
+        target_date="2026-12-25",
+    )
+    assert res_usd.ok is True
+    assert res_usd.market_cap_usd == 500.0
+    assert fx_calls == 0
+
+    hk_item = MarketItemConfig(
+        id="tencent",
+        name="腾讯",
+        symbol="0700.HK",
+        currency="HKD",
+        is_index=False,
+    )
+    res_hk = market_mod.fetch_market_item(
+        hk_item,
+        period="15d",
+        need_long_history=False,
+        fx_rates=_lazy_fx,
+        target_date="2026-12-25",
+    )
+    assert res_hk.ok is True
+    assert res_hk.market_cap_usd == 100.0
+    assert fx_calls == 1
+
+
+def test_streaming_personnel_ai_overlaps_slow_fetcher_and_dedups_out_of_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = AppConfig(
+        project_root=repo_root,
+        config_path=repo_root / "config" / "sources.yaml",
+        db_path=tmp_path / "briefing_stream.db",
+        dist_dir=tmp_path / "dist_stream",
+        templates_dir=repo_root / "templates",
+        site=SiteConfig(personnel_lookback_days=14, archive_limit=10),
+        ai=AIConfig(base_url="https://api.example.com/v1", api_key="test-key", model="test-model"),
+        market_groups=[],
+        macro_groups=[],
+        custom_metrics=[],
+        personnel_scopes={"national_vice_ministerial": {"title": "全国", "description": ""}},
+        personnel_sources=[
+            PersonnelSourceConfig(
+                id="src_a",
+                name="源A(慢)",
+                scope="national_vice_ministerial",
+                scope_label="全国",
+                url="https://a.example.com",
+            ),
+            PersonnelSourceConfig(
+                id="src_b",
+                name="源B(快)",
+                scope="national_vice_ministerial",
+                scope_label="全国",
+                url="https://b.example.com",
+            ),
+        ],
+    )
+
+    shared_art = RawArticle(
+        source_id="src_b",
+        source_name="源B(快)",
+        scope="national_vice_ministerial",
+        scope_label="全国",
+        title="李四任某省副省长",
+        url="https://example.com/stream-shared",
+        published_date="2026-12-25",
+    )
+    noise_art = RawArticle(
+        source_id="src_b",
+        source_name="源B(快)",
+        scope="national_vice_ministerial",
+        scope_label="全国",
+        title="日常通报",
+        url="https://example.com/stream-noise",
+        published_date="2026-12-25",
+    )
+
+    ai_started = threading.Event()
+    ai_calls: list[str] = []
+    ai_lock = threading.Lock()
+    src_a_saw_ai_started = False
+
+    def _fake_personnel(source: PersonnelSourceConfig, **_: Any) -> tuple[list[RawArticle], WebPageResult]:
+        nonlocal src_a_saw_ai_started
+        if source.id == "src_a":
+            src_a_saw_ai_started = ai_started.wait(timeout=2.0)
+            arts = [shared_art]
+        else:
+            arts = [shared_art, noise_art]
+        return arts, WebPageResult(ok=True, url=source.url, html="<html></html>", fetcher_used="httpx", duration_ms=5)
+
+    def _fake_ai(art: RawArticle, source: PersonnelSourceConfig, client: Any) -> list[PersonnelRecord]:
+        ai_started.set()
+        with ai_lock:
+            ai_calls.append(art.url)
+        if "noise" in art.url:
+            return []
+        return [
+            PersonnelRecord(
+                scope=source.scope,
+                scope_label=source.scope_label,
+                sub_region="外省",
+                published_date="2026-12-25",
+                person_name="李四",
+                organization="某省",
+                title_change="任副省长",
+                rank_level="副部级",
+                meets_threshold=True,
+                headline=art.title,
+                summary="摘要",
+                source_id=source.id,
+                source_name=source.name,
+                url=art.url,
+                extracted_by="ai",
+            )
+        ]
+
+    monkeypatch.setattr("daily_briefing.pipeline.fetch_personnel_articles", _fake_personnel)
+    monkeypatch.setattr("daily_briefing.pipeline.extract_personnel_with_ai", _fake_ai)
+
+    summary = run_pipeline(cfg, briefing_date="2026-12-25", skip_playwright=True, only_personnel=True)
+    assert src_a_saw_ai_started is True
+    assert ai_started.is_set()
+    assert ai_calls.count("https://example.com/stream-shared") == 1
+    assert ai_calls.count("https://example.com/stream-noise") == 1
+    assert summary.new_personnel_events == 1
+
+    with BriefingStorage(cfg.db_path) as store:
+        cached = store.get_ai_extracted_urls("national_vice_ministerial")
+        assert "https://example.com/stream-shared" in cached
+        assert "https://example.com/stream-noise" in cached
+

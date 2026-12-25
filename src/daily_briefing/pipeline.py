@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -127,31 +128,42 @@ def run_pipeline(
 
         def _run_markets_track() -> None:
             t0 = time.monotonic()
-            fx_rates = fetch_fx_rates_to_usd()
             with httpx.Client(
-                timeout=httpx.Timeout(10.0, connect=5.0),
+                timeout=httpx.Timeout(8.0, connect=3.5),
                 follow_redirects=True,
-                limits=httpx.Limits(max_connections=16, max_keepalive_connections=10),
+                limits=httpx.Limits(max_connections=24, max_keepalive_connections=16),
             ) as tc_client:
                 def _fetch_one_market(
                     item: MarketItemConfig,
                     fetch_period: str,
                     need_long: bool,
                     prefer_tencent: bool,
+                    fx_provider: Any,
                 ) -> Any:
                     return fetch_market_item(
                         item,
                         period=fetch_period,
                         need_long_history=need_long,
-                        fx_rates=fx_rates,
+                        fx_rates=fx_provider,
                         target_date=run_date,
                         prefer_tencent=prefer_tencent,
                         http_client=tc_client,
                     )
 
                 if market_items_flat:
-                    with ThreadPoolExecutor(max_workers=8) as pool:
-                        futs: dict[str, tuple[Future[Any], bool, bool]] = {}
+                    with ThreadPoolExecutor(max_workers=16) as pool:
+                        fx_fut = pool.submit(fetch_fx_rates_to_usd)
+                        fx_lock = threading.Lock()
+                        fx_holder: list[dict[str, float]] = []
+
+                        def _get_fx_rates() -> dict[str, float]:
+                            if not fx_holder:
+                                with fx_lock:
+                                    if not fx_holder:
+                                        fx_holder.append(fx_fut.result())
+                            return fx_holder[0]
+
+                        prepared: list[tuple[int, MarketItemConfig, str, bool, bool, bool]] = []
                         for _, _, item in market_items_flat:
                             cov = coverage.get(item.id, {})
                             existing_cnt = int(cov.get("count", 0))
@@ -161,6 +173,14 @@ def run_pipeline(
                             prefer_tencent = (cov.get("fetcher") == "tencent-kline") and bool(
                                 item.tencent_symbol
                             )
+                            priority = 0 if prefer_tencent else (1 if item.tencent_symbol else 2)
+                            prepared.append(
+                                (priority, item, fetch_period, need_long, already_backfilled, prefer_tencent)
+                            )
+                        prepared.sort(key=lambda t: t[0])
+
+                        futs: dict[str, tuple[Future[Any], bool, bool]] = {}
+                        for _, item, fetch_period, need_long, already_backfilled, prefer_tencent in prepared:
                             futs[item.id] = (
                                 pool.submit(
                                     _fetch_one_market,
@@ -168,6 +188,7 @@ def run_pipeline(
                                     fetch_period,
                                     need_long,
                                     prefer_tencent,
+                                    _get_fx_rates,
                                 ),
                                 need_long,
                                 already_backfilled,
@@ -258,16 +279,18 @@ def run_pipeline(
                         f"Unexpected error: {exc}",
                     )
 
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                s_futs = {src.id: pool.submit(_fetch_one_source, src) for src in ordered_sources}
-                for src_id, fut in s_futs.items():
-                    personnel_fetch_results[src_id] = fut.result()
-            timings["personnel_fetch"] = time.monotonic() - t_fetch
-
-            t_ai = time.monotonic()
-            with ThreadPoolExecutor(max_workers=8) as ai_pool:
-                for source in enabled_personnel_sources:
-                    articles, page_res, _, err_msg = personnel_fetch_results[source.id]
+            with (
+                ThreadPoolExecutor(max_workers=min(16, len(ordered_sources))) as pool,
+                ThreadPoolExecutor(max_workers=8) as ai_pool,
+            ):
+                fut_to_source = {
+                    pool.submit(_fetch_one_source, src): src for src in ordered_sources
+                }
+                for fut in as_completed(fut_to_source):
+                    source = fut_to_source[fut]
+                    res = fut.result()
+                    personnel_fetch_results[source.id] = res
+                    articles, page_res, _, err_msg = res
                     if err_msg or page_res is None or not page_res.ok:
                         continue
                     cached_urls = ai_cached_urls_by_scope[source.scope]
@@ -284,13 +307,18 @@ def run_pipeline(
                         use_ai = ai_client.enabled and ai_calls_used < config.ai.max_articles_per_source
                         if use_ai:
                             ai_calls_used += 1
-                            fut = ai_pool.submit(extract_personnel_with_ai, art, source, ai_client)
-                            ai_futures_by_key[key] = fut
+                            af = ai_pool.submit(extract_personnel_with_ai, art, source, ai_client)
+                            ai_futures_by_key[key] = af
                             plan.append((art, "ai_owner", key))
                         else:
                             plan.append((art, "rule", extract_personnel_by_rules(art, source)))
                     personnel_ai_plans[source.id] = plan
-            timings["personnel_ai"] = time.monotonic() - t_ai
+                timings["personnel_fetch"] = time.monotonic() - t_fetch
+
+                t_ai_tail = time.monotonic()
+                for af in ai_futures_by_key.values():
+                    af.result()
+                timings["personnel_ai"] = time.monotonic() - t_ai_tail
 
         # Execute independent tracks concurrently
         track_callables = []
@@ -546,6 +574,7 @@ def run_pipeline(
         # 3. Government personnel sources
         if not only_markets:
             ai_wall_ms = int(timings["personnel_ai"] * 1000)
+            written_ai_keys: set[tuple[str, str]] = set()
             for source in enabled_personnel_sources:
                 total_sources += 1
                 articles, page_res, fetch_ms, err_msg = personnel_fetch_results[source.id]
@@ -595,24 +624,15 @@ def run_pipeline(
                             source.scope, art.url, seen_date=run_date
                         )
                         continue
-                    if mode == "ai_shared":
-                        if art.url in cached_urls:
+                    if mode in ("ai_owner", "ai_shared"):
+                        key = payload
+                        if key in written_ai_keys or art.url in cached_urls:
                             matched_records += storage.touch_personnel_url(
                                 source.scope, art.url, seen_date=run_date
                             )
                             continue
-                        recs = ai_futures_by_key[payload].result()
-                        for rec in recs:
-                            is_new = storage.upsert_personnel_event(rec, seen_date=run_date)
-                            if rec.meets_threshold:
-                                matched_records += 1
-                                if is_new:
-                                    new_in_source += 1
-                                    new_personnel_total += 1
-                        continue
-                    if mode == "ai_owner":
                         used_ai_in_source = True
-                        recs = ai_futures_by_key[payload].result()
+                        recs = ai_futures_by_key[key].result()
                         if (not recs) or all(r.extracted_by == "ai" for r in recs):
                             storage.mark_personnel_url_checked(
                                 source.scope,
@@ -621,6 +641,7 @@ def run_pipeline(
                                 events_count=len(recs),
                             )
                             cached_urls.add(art.url)
+                        written_ai_keys.add(key)
                     else:
                         recs = payload
 

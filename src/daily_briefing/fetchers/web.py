@@ -8,7 +8,6 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
-import trafilatura
 from bs4 import BeautifulSoup
 
 from ..config import CustomMetricConfig, PersonnelSourceConfig
@@ -48,11 +47,11 @@ class HttpFetchSession:
         self._lock = threading.Lock()
         self._host_locks: dict[str, threading.Semaphore] = {}
         self.client = httpx.Client(
-            timeout=httpx.Timeout(12.0, connect=5.0),
+            timeout=httpx.Timeout(6.5, connect=3.5),
             follow_redirects=True,
             verify=False,
             headers=DEFAULT_HTTP_HEADERS,
-            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            limits=httpx.Limits(max_connections=48, max_keepalive_connections=24),
         )
 
     def _get_host_semaphore(self, host: str) -> threading.Semaphore:
@@ -67,7 +66,7 @@ class HttpFetchSession:
         host = urlparse(url).hostname or ""
         sem = self._get_host_semaphore(host)
         req_timeout = (
-            httpx.Timeout(timeout, connect=min(5.0, timeout))
+            httpx.Timeout(timeout, connect=min(3.5, timeout))
             if timeout is not None
             else httpx.USE_CLIENT_DEFAULT
         )
@@ -85,7 +84,7 @@ class HttpFetchSession:
 
 
 def _is_hard_network_error(exc: Exception) -> bool:
-    if isinstance(exc, httpx.ConnectError):
+    if isinstance(exc, (httpx.ConnectError, httpx.TimeoutException)):
         return True
     msg = str(exc).lower()
     return any(tok in msg for tok in HARD_NETWORK_ERROR_TOKENS)
@@ -136,7 +135,7 @@ def fetch_page(
     browser: PlaywrightBrowserManager | None = None,
     wait_selector: str | None = None,
     encoding: str | None = None,
-    timeout_seconds: float = 15.0,
+    timeout_seconds: float = 6.5,
     http_session: HttpFetchSession | None = None,
 ) -> WebPageResult:
     """Fetch a webpage using httpx (lightweight) and/or Playwright (headless Chromium)."""
@@ -159,7 +158,7 @@ def fetch_page(
             resp = http_session.get(url, timeout=timeout_seconds)
         else:
             with httpx.Client(
-                timeout=httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds)),
+                timeout=httpx.Timeout(timeout_seconds, connect=min(3.5, timeout_seconds)),
                 follow_redirects=True,
                 verify=False,
                 headers=DEFAULT_HTTP_HEADERS,
@@ -210,6 +209,8 @@ def extract_clean_body(html: str, url: str = "") -> str:
     if not html:
         return ""
     try:
+        import trafilatura
+
         extracted = trafilatura.extract(
             html,
             url=url or None,
@@ -363,7 +364,7 @@ def fetch_personnel_articles(
                 fallback_playwright=False,  # Keep daily runs fast; headline still available if detail blocks
                 browser=browser,
                 encoding=source.encoding,
-                timeout_seconds=10.0,
+                timeout_seconds=5.0,
                 http_session=http_session,
             )
             if detail_res.ok:

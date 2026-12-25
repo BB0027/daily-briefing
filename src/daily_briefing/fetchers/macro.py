@@ -103,7 +103,7 @@ def _build_result(
     )
 
 
-def _new_http_client(timeout_sec: float = 12.0, connect_sec: float = 5.0) -> httpx.Client:
+def _new_http_client(timeout_sec: float = 10.0, connect_sec: float = 3.5) -> httpx.Client:
     return httpx.Client(
         timeout=httpx.Timeout(timeout_sec, connect=connect_sec),
         headers=DEFAULT_HEADERS,
@@ -160,7 +160,7 @@ def fetch_cfets_dr007(
         return out
 
     try:
-        with _new_http_client(timeout_sec=8.0, connect_sec=4.0) as client:
+        with _new_http_client(timeout_sec=7.0, connect_sec=3.5) as client:
             if windows:
                 first_start, first_end = windows[0]
                 try:
@@ -603,6 +603,8 @@ def _fetch_pboc_shrz_tables(
     client: httpx.Client,
     yurl: str,
     yhtml: str,
+    *,
+    stock_only: bool = False,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, float], str]:
     """Fetch and parse PBOC 社会融资规模 stock and flow HTML tables for one year page."""
     s_map: dict[str, float] = {}
@@ -625,7 +627,9 @@ def _fetch_pboc_shrz_tables(
                 s_map.update(s_yoy)
                 g_map.update(g_yoy)
                 found_stock = True
-            elif "社会融资规模增量统计表" in t_html:
+                if stock_only:
+                    break
+            elif not stock_only and "社会融资规模增量统计表" in t_html:
                 f_map.update(parse_pboc_afre_flow_table(t_html))
                 found_flow = True
             if found_stock and found_flow:
@@ -633,6 +637,30 @@ def _fetch_pboc_shrz_tables(
     except Exception as exc:
         err = f"社融表失败: {exc}"
     return s_map, g_map, f_map, err
+
+
+def _fetch_pboc_xd_table(
+    client: httpx.Client,
+    yurl: str,
+    yhtml: str,
+) -> tuple[dict[str, float], str]:
+    """Fetch and parse PBOC 金融机构本外币信贷收支表 for one year page."""
+    bal_map: dict[str, float] = {}
+    err = ""
+    xd_m = re.search(r'href="([^"]+)"[^>]*>[^<]*金融机构信贷收支统计', yhtml)
+    if xd_m:
+        xd_url = urljoin(yurl, xd_m.group(1))
+        try:
+            xd_html = _decode_chinese_html(client.get(xd_url).content)
+            htms = re.findall(r'href="([^"]+\.htm)"', xd_html, re.I)
+            for h_rel in htms[:3]:
+                t_html = _decode_chinese_html(client.get(urljoin(xd_url, h_rel)).content)
+                if "金融机构本外币信贷收支表" in t_html:
+                    bal_map.update(parse_pboc_credit_balance_table(t_html))
+                    break
+        except Exception as exc:
+            err = f"信贷表失败: {exc}"
+    return bal_map, err
 
 
 def _fetch_pboc_year(
@@ -657,26 +685,20 @@ def _fetch_pboc_year(
         except Exception as exc:
             return yr, s_map, g_map, f_map, bal_map, f"PBOC {yr} 年目录失败: {exc}"
 
-    if prefetched_shrz is not None:
-        s_map, g_map, f_map, sh_err = prefetched_shrz
+    if prefetched_shrz is None:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            shrz_fut = pool.submit(_fetch_pboc_shrz_tables, client, yurl, yhtml)
+            xd_fut = pool.submit(_fetch_pboc_xd_table, client, yurl, yhtml)
+            s_map, g_map, f_map, sh_err = shrz_fut.result()
+            bal_map, xd_err = xd_fut.result()
     else:
-        s_map, g_map, f_map, sh_err = _fetch_pboc_shrz_tables(client, yurl, yhtml)
+        s_map, g_map, f_map, sh_err = prefetched_shrz
+        bal_map, xd_err = _fetch_pboc_xd_table(client, yurl, yhtml)
+
     if sh_err:
         err = f"PBOC {yr} {sh_err}"
-
-    xd_m = re.search(r'href="([^"]+)"[^>]*>[^<]*金融机构信贷收支统计', yhtml)
-    if xd_m:
-        xd_url = urljoin(yurl, xd_m.group(1))
-        try:
-            xd_html = _decode_chinese_html(client.get(xd_url).content)
-            htms = re.findall(r'href="([^"]+\.htm)"', xd_html, re.I)
-            for h_rel in htms[:3]:
-                t_html = _decode_chinese_html(client.get(urljoin(xd_url, h_rel)).content)
-                if "金融机构本外币信贷收支表" in t_html:
-                    bal_map.update(parse_pboc_credit_balance_table(t_html))
-                    break
-        except Exception as exc:
-            err = f"PBOC {yr} 信贷表失败: {exc}"
+    if xd_err:
+        err = f"PBOC {yr} {xd_err}"
 
     return yr, s_map, g_map, f_map, bal_map, err
 
@@ -703,7 +725,7 @@ def fetch_pboc_credit_series(
     err = ""
 
     try:
-        with _new_http_client(timeout_sec=14.0) as client:
+        with _new_http_client(timeout_sec=10.0, connect_sec=3.5) as client:
             idx_resp = client.get(PBOC_INDEX_URL)
             idx_resp.raise_for_status()
             idx_html = _decode_chinese_html(idx_resp.content)
@@ -726,8 +748,12 @@ def fetch_pboc_credit_series(
                 try:
                     latest_yhtml = _decode_chinese_html(client.get(year_pages[latest_yr]).content)
                     prefetched_yhtml_by_yr[latest_yr] = latest_yhtml
-                    shrz_res = _fetch_pboc_shrz_tables(client, year_pages[latest_yr], latest_yhtml)
-                    prefetched_shrz_by_yr[latest_yr] = shrz_res
+                    shrz_res = _fetch_pboc_shrz_tables(
+                        client,
+                        year_pages[latest_yr],
+                        latest_yhtml,
+                        stock_only=True,
+                    )
                     s_yoy_probe = shrz_res[0]
                     if s_yoy_probe:
                         max_ym = max(s_yoy_probe.keys())

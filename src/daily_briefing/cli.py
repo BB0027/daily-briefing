@@ -9,8 +9,6 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import load_config
-from .pipeline import run_pipeline
-from .renderer.html import render_static_site
 from .storage import BriefingStorage
 
 
@@ -21,6 +19,9 @@ def _configure_logging(verbose: bool) -> None:
         format="%(asctime)s [%(levelname)s] %(message)s",
         datefmt="%H:%M:%S",
     )
+    if not verbose:
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--skip-playwright", action="store_true", help="Skip headless Chromium browser")
     p_run.add_argument("--only-markets", action="store_true", help="Only fetch financial/custom metrics")
     p_run.add_argument("--only-personnel", action="store_true", help="Only fetch personnel portals")
+    p_run.add_argument("--print-stats", action="store_true", help="Also print SQLite database statistics JSON after run")
 
     # render
     p_render = sub.add_parser("render", help="Re-render HTML site from existing SQLite database.")
@@ -56,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config(config_path=args.config, project_root=project_root)
 
     if args.command == "run":
+        from .pipeline import run_pipeline
+
         summary = run_pipeline(
             config,
             briefing_date=args.date,
@@ -71,9 +75,14 @@ def main(argv: list[str] | None = None) -> int:
             f"Sources Healthy: {summary.ok_sources}/{summary.total_sources}\n"
             f"Rendered {len(summary.written_files)} HTML files into: {config.dist_dir}"
         )
+        if args.print_stats:
+            with BriefingStorage(config.db_path) as storage:
+                print(json.dumps(storage.get_db_stats(), ensure_ascii=False, indent=2))
         return 0
 
     if args.command == "render":
+        from .renderer.html import render_static_site
+
         now_local = datetime.now(ZoneInfo(config.site.timezone))
         target_date = args.date or now_local.strftime("%Y-%m-%d")
         generated_at = now_local.strftime("%Y-%m-%d %H:%M:%S")

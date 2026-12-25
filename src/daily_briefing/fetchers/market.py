@@ -2,17 +2,23 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Any
 
 import httpx
-import yfinance as yf
 
 from ..config import MarketItemConfig
 from .base import MarketFetchResult
 
 TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+
+
+def _yf() -> Any:
+    import yfinance as yf
+
+    return yf
 
 
 def _extract_history_points(df: Any) -> list[tuple[str, float]]:
@@ -44,7 +50,7 @@ def _fetch_yfinance_symbol(
     *,
     ticker: Any | None = None,
 ) -> tuple[list[tuple[str, float]], Any]:
-    tkr = ticker if ticker is not None else yf.Ticker(symbol)
+    tkr = ticker if ticker is not None else _yf().Ticker(symbol)
     df = tkr.history(period=period, interval="1d", auto_adjust=False)
     return _extract_history_points(df), tkr
 
@@ -124,9 +130,20 @@ FX_PAIRS: dict[str, str] = {
 }
 
 
+def _resolve_fx_rate(
+    fx_rates: dict[str, float] | Callable[[], dict[str, float]] | None,
+    currency_code: str,
+) -> float:
+    ccy = (currency_code or "USD").upper()
+    if ccy == "USD":
+        return 1.0
+    rates = fx_rates() if callable(fx_rates) else (fx_rates or DEFAULT_FX_PER_USD)
+    return rates.get(ccy) or DEFAULT_FX_PER_USD.get(ccy, 1.0)
+
+
 def _fetch_single_fx_rate(ccy: str, pair: str) -> tuple[str, float | None]:
     try:
-        df = yf.Ticker(pair).history(period="5d", interval="1d", auto_adjust=False)
+        df = _yf().Ticker(pair).history(period="5d", interval="1d", auto_adjust=False)
         if df is not None and not df.empty and "Close" in df.columns:
             valid = df["Close"].dropna()
             if not valid.empty:
@@ -155,13 +172,13 @@ def _fetch_market_cap_usd(
     *,
     currency: str,
     tencent_symbol: str | None,
-    fx_rates: dict[str, float],
+    fx_rates: dict[str, float] | Callable[[], dict[str, float]] | None,
     ticker: Any | None = None,
     client: httpx.Client | None = None,
 ) -> float | None:
     """Fetch total market cap converted to raw USD via yfinance info (with Tencent A-share fallback)."""
     try:
-        tkr = ticker if ticker is not None else yf.Ticker(symbol)
+        tkr = ticker if ticker is not None else _yf().Ticker(symbol)
         info = tkr.info or {}
         quote_type = str(info.get("quoteType") or "").upper()
         raw_cap = info.get("marketCap")
@@ -169,7 +186,7 @@ def _fetch_market_cap_usd(
             cap_val = float(raw_cap)
             if not math.isnan(cap_val) and cap_val > 0:
                 info_ccy = str(info.get("currency") or currency or "USD").upper()
-                rate = fx_rates.get(info_ccy) or DEFAULT_FX_PER_USD.get(info_ccy, 1.0)
+                rate = _resolve_fx_rate(fx_rates, info_ccy)
                 return round(cap_val / rate, 2)
     except Exception:
         pass
@@ -187,7 +204,7 @@ def _fetch_market_cap_usd(
             if len(parts) > 46 and parts[45]:
                 cap_cny_yi = float(parts[45])
                 if cap_cny_yi > 0:
-                    rate = fx_rates.get("CNY", DEFAULT_FX_PER_USD["CNY"])
+                    rate = _resolve_fx_rate(fx_rates, "CNY")
                     return round((cap_cny_yi * 1e8) / rate, 2)
         except Exception:
             pass
@@ -233,7 +250,7 @@ def fetch_market_item(
     *,
     period: str = "6y",
     need_long_history: bool = False,
-    fx_rates: dict[str, float] | None = None,
+    fx_rates: dict[str, float] | Callable[[], dict[str, float]] | None = None,
     target_date: str | None = None,
     prefer_tencent: bool = False,
     http_client: httpx.Client | None = None,
@@ -252,7 +269,9 @@ def fetch_market_item(
         and not item.symbol.endswith("=F")
         and "ETF" not in item.name.upper()
     )
-    active_fx = fx_rates or DEFAULT_FX_PER_USD
+    active_fx: dict[str, float] | Callable[[], dict[str, float]] = (
+        fx_rates if fx_rates is not None else DEFAULT_FX_PER_USD
+    )
 
     # Fast path for symbols previously served by Tencent (e.g., CSI300, ChiNext, HSTECH)
     if prefer_tencent and item.tencent_symbol:

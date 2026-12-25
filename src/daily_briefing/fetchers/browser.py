@@ -20,7 +20,7 @@ DEFAULT_USER_AGENT = (
 class PlaywrightBrowserManager:
     """Lazy-initialized, thread-safe headless Chromium manager for JS-rendered or anti-bot pages."""
 
-    def __init__(self, *, enabled: bool = True, timeout_ms: int = 10000) -> None:
+    def __init__(self, *, enabled: bool = True, timeout_ms: int = 5500) -> None:
         self.enabled = enabled
         self.timeout_ms = timeout_ms
         self._pw: Any = None
@@ -61,6 +61,13 @@ class PlaywrightBrowserManager:
                 "--no-sandbox",
                 "--disable-dev-shm-usage",
                 "--disable-blink-features=AutomationControlled",
+                "--disable-gpu",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--no-first-run",
+                "--disable-default-apps",
+                "--mute-audio",
             ]
             env_exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", "").strip()
             use_system = os.getenv("PLAYWRIGHT_USE_SYSTEM_CHROME", "").strip().lower() in (
@@ -114,7 +121,14 @@ class PlaywrightBrowserManager:
         lower = html[:3000].lower()
         return any(
             tok in lower
-            for tok in ("__jsl_clearance", "acw_sc__v2", "verify your browser", "<script")
+            for tok in (
+                "__jsl_clearance",
+                "acw_sc__v2",
+                "verify your browser",
+                "enable javascript",
+                "人机验证",
+                "安全检查",
+            )
         )
 
     def _fetch_sync(
@@ -123,6 +137,7 @@ class PlaywrightBrowserManager:
         *,
         wait_selector: str | None = None,
         block_media: bool = True,
+        timeout_ms: int | None = None,
     ) -> WebPageResult:
         start = time.monotonic()
         if not self._ensure_started_sync():
@@ -134,10 +149,21 @@ class PlaywrightBrowserManager:
                 error=self._init_error or "Playwright unavailable",
             )
 
+        eff_timeout = timeout_ms if timeout_ms is not None else self.timeout_ms
         page = None
         try:
             page = self._context.new_page()
-            page.set_default_timeout(self.timeout_ms)
+            page.set_default_timeout(eff_timeout)
+            latest_doc_status: list[int] = []
+            if hasattr(page, "on"):
+                def _on_response(resp: Any) -> None:
+                    try:
+                        if resp.request.resource_type == "document" and resp.frame == page.main_frame:
+                            latest_doc_status.append(int(resp.status))
+                    except Exception:
+                        pass
+
+                page.on("response", _on_response)
             if block_media:
                 page.route(
                     "**/*",
@@ -146,7 +172,7 @@ class PlaywrightBrowserManager:
                     else route.continue_(),
                 )
 
-            response = page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=eff_timeout)
             status_code = response.status if response else 0
 
             if status_code >= 400:
@@ -162,6 +188,8 @@ class PlaywrightBrowserManager:
                             page.wait_for_load_state("networkidle", timeout=2500)
                         except Exception:
                             pass
+                    if latest_doc_status:
+                        status_code = latest_doc_status[-1]
                     html = page.content()
                 else:
                     return WebPageResult(
@@ -178,14 +206,19 @@ class PlaywrightBrowserManager:
                 selector_matched = False
                 if wait_selector:
                     try:
-                        page.wait_for_selector(wait_selector, timeout=4000)
-                        selector_matched = True
+                        selector_matched = page.locator(wait_selector).count() > 0
                     except Exception:
-                        pass
+                        selector_matched = False
+                    if not selector_matched:
+                        try:
+                            page.wait_for_selector(wait_selector, timeout=2500)
+                            selector_matched = True
+                        except Exception:
+                            pass
                 html = page.content()
                 if (not selector_matched) or len(html) < 1000:
                     try:
-                        page.wait_for_load_state("networkidle", timeout=2000)
+                        page.wait_for_load_state("networkidle", timeout=1200)
                     except Exception:
                         pass
                     html = page.content()
@@ -229,6 +262,7 @@ class PlaywrightBrowserManager:
         *,
         wait_selector: str | None = None,
         block_media: bool = True,
+        timeout_ms: int | None = None,
     ) -> WebPageResult:
         if not self.enabled:
             return WebPageResult(
@@ -245,6 +279,7 @@ class PlaywrightBrowserManager:
                 url,
                 wait_selector=wait_selector,
                 block_media=block_media,
+                timeout_ms=timeout_ms,
             )
             .result()
         )
