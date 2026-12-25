@@ -3,8 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,15 @@ CREATE INDEX IF NOT EXISTS idx_personnel_scope_seen
 
 CREATE INDEX IF NOT EXISTS idx_personnel_pub_date
     ON personnel_events(published_date DESC);
+
+CREATE TABLE IF NOT EXISTS personnel_url_cache (
+    scope TEXT NOT NULL,
+    url TEXT NOT NULL,
+    extracted_by TEXT NOT NULL DEFAULT 'ai',
+    events_count INTEGER NOT NULL DEFAULT 0,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (scope, url)
+);
 
 CREATE TABLE IF NOT EXISTS run_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,6 +166,7 @@ class BriefingStorage:
         self.conn.row_factory = sqlite3.Row
         # DELETE journal keeps all committed state cleanly inside the single .db file for git commits.
         self.conn.execute("PRAGMA journal_mode=DELETE;")
+        self.conn.execute("PRAGMA synchronous=NORMAL;")
         self.conn.execute("PRAGMA foreign_keys=ON;")
         self._init_schema()
 
@@ -165,6 +176,10 @@ class BriefingStorage:
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(metrics_meta)").fetchall()}
             if "market_cap_usd" not in cols:
                 self.conn.execute("ALTER TABLE metrics_meta ADD COLUMN market_cap_usd REAL;")
+            if "history_backfilled" not in cols:
+                self.conn.execute(
+                    "ALTER TABLE metrics_meta ADD COLUMN history_backfilled INTEGER NOT NULL DEFAULT 0;"
+                )
 
     def close(self) -> None:
         self.conn.close()
@@ -189,16 +204,18 @@ class BriefingStorage:
         fetcher: str = "",
         sort_order: int = 0,
         market_cap_usd: float | None = None,
+        history_backfilled: bool | None = None,
         updated_at: str | None = None,
     ) -> None:
         ts = updated_at or _utc_now_iso()
+        backfilled_int = 1 if history_backfilled else 0
         with self.conn:
             self.conn.execute(
                 """
                 INSERT INTO metrics_meta (
                     metric_id, name, group_id, group_name, symbol, market_tag,
-                    unit, currency, fetcher, sort_order, market_cap_usd, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    unit, currency, fetcher, sort_order, market_cap_usd, history_backfilled, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(metric_id) DO UPDATE SET
                     name=excluded.name,
                     group_id=excluded.group_id,
@@ -210,6 +227,7 @@ class BriefingStorage:
                     fetcher=excluded.fetcher,
                     sort_order=excluded.sort_order,
                     market_cap_usd=COALESCE(excluded.market_cap_usd, metrics_meta.market_cap_usd),
+                    history_backfilled=MAX(metrics_meta.history_backfilled, excluded.history_backfilled),
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -224,9 +242,49 @@ class BriefingStorage:
                     fetcher,
                     sort_order,
                     market_cap_usd,
+                    backfilled_int,
                     ts,
                 ),
             )
+
+    def get_metric_coverage_stats(self) -> dict[str, dict[str, Any]]:
+        """Return per-metric row count, date span, last fetcher, and backfill flag in 2 queries."""
+        stats: dict[str, dict[str, Any]] = {}
+        meta_rows = self.conn.execute(
+            "SELECT metric_id, fetcher, history_backfilled FROM metrics_meta"
+        ).fetchall()
+        for r in meta_rows:
+            mid = str(r["metric_id"])
+            stats[mid] = {
+                "count": 0,
+                "earliest": None,
+                "latest": None,
+                "fetcher": str(r["fetcher"] or ""),
+                "history_backfilled": bool(r["history_backfilled"]),
+            }
+        val_rows = self.conn.execute(
+            """
+            SELECT metric_id, COUNT(*) AS cnt, MIN(date) AS earliest, MAX(date) AS latest
+            FROM metric_values
+            GROUP BY metric_id
+            """
+        ).fetchall()
+        for r in val_rows:
+            mid = str(r["metric_id"])
+            entry = stats.setdefault(
+                mid,
+                {
+                    "count": 0,
+                    "earliest": None,
+                    "latest": None,
+                    "fetcher": "",
+                    "history_backfilled": False,
+                },
+            )
+            entry["count"] = int(r["cnt"])
+            entry["earliest"] = str(r["earliest"]) if r["earliest"] else None
+            entry["latest"] = str(r["latest"]) if r["latest"] else None
+        return stats
 
     def get_all_market_caps(self) -> dict[str, float]:
         rows = self.conn.execute(
@@ -445,10 +503,10 @@ class BriefingStorage:
         When require_full_span is True and earliest stored data starts after
         (target_start + slack_days), returns ([], False) so short-history assets remain blank.
         """
-        end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+        end_dt = date.fromisoformat(end_date)
         start_dt = end_dt - timedelta(days=calendar_days)
-        start_str = start_dt.strftime("%Y-%m-%d")
-        coverage_cutoff = (start_dt + timedelta(days=slack_days)).strftime("%Y-%m-%d")
+        start_str = start_dt.isoformat()
+        coverage_cutoff = (start_dt + timedelta(days=slack_days)).isoformat()
 
         earliest = self.get_earliest_metric_date(metric_id)
         has_full_span = bool(earliest is not None and earliest <= coverage_cutoff)
@@ -467,7 +525,7 @@ class BriefingStorage:
 
         # Include closest prior trading day / release right before start_str so curves anchor cleanly
         if not rows or rows[0]["date"] > start_str:
-            anchor_min = (start_dt - timedelta(days=anchor_lookback_days)).strftime("%Y-%m-%d")
+            anchor_min = (start_dt - timedelta(days=anchor_lookback_days)).isoformat()
             anchor = self.conn.execute(
                 """
                 SELECT date, value, prev_value, change_abs, change_pct, trade_date
@@ -519,6 +577,43 @@ class BriefingStorage:
             change_pct=float(row["change_pct"]) if row["change_pct"] is not None else None,
             trade_date=row["trade_date"],
         )
+
+    def load_series_cache(self) -> MetricSeriesCache:
+        """Load all metric_values once in sorted order for fast in-memory window queries."""
+        rows = self.conn.execute(
+            """
+            SELECT metric_id, date, value, prev_value, change_abs, change_pct, trade_date
+            FROM metric_values
+            ORDER BY metric_id ASC, date ASC
+            """
+        ).fetchall()
+        data: dict[str, tuple[list[str], list[MetricSeriesPoint]]] = {}
+        cur_mid = ""
+        cur_dates: list[str] = []
+        cur_points: list[MetricSeriesPoint] = []
+        for r in rows:
+            mid = str(r["metric_id"])
+            if mid != cur_mid:
+                if cur_mid:
+                    data[cur_mid] = (cur_dates, cur_points)
+                cur_mid = mid
+                cur_dates = []
+                cur_points = []
+            d_str = str(r["date"])
+            cur_dates.append(d_str)
+            cur_points.append(
+                MetricSeriesPoint(
+                    date=d_str,
+                    value=float(r["value"]),
+                    prev_value=float(r["prev_value"]) if r["prev_value"] is not None else None,
+                    change_abs=float(r["change_abs"]) if r["change_abs"] is not None else None,
+                    change_pct=float(r["change_pct"]) if r["change_pct"] is not None else None,
+                    trade_date=r["trade_date"],
+                )
+            )
+        if cur_mid:
+            data[cur_mid] = (cur_dates, cur_points)
+        return MetricSeriesCache(data)
 
     def upsert_personnel_event(
         self,
@@ -607,10 +702,39 @@ class BriefingStorage:
                     )
         return is_new
 
+    def mark_personnel_url_checked(
+        self,
+        scope: str,
+        url: str,
+        *,
+        extracted_by: str = "ai",
+        events_count: int = 0,
+    ) -> None:
+        """Cache URL extraction outcome (including 0-event noise pages) to avoid re-fetching and re-calling LLM."""
+        ts = _utc_now_iso()
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO personnel_url_cache (scope, url, extracted_by, events_count, checked_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(scope, url) DO UPDATE SET
+                    extracted_by=excluded.extracted_by,
+                    events_count=excluded.events_count,
+                    checked_at=excluded.checked_at
+                """,
+                (scope, url, extracted_by, int(events_count), ts),
+            )
+
     def get_ai_extracted_urls(self, scope: str) -> set[str]:
         rows = self.conn.execute(
-            "SELECT DISTINCT url FROM personnel_events WHERE scope = ? AND extracted_by = 'ai'",
-            (scope,),
+            """
+            SELECT DISTINCT url FROM personnel_events
+            WHERE scope = ? AND extracted_by = 'ai'
+            UNION
+            SELECT url FROM personnel_url_cache
+            WHERE scope = ? AND extracted_by = 'ai'
+            """,
+            (scope, scope),
         ).fetchall()
         return {str(r["url"]) for r in rows if r["url"]}
 
@@ -636,8 +760,8 @@ class BriefingStorage:
         only_threshold: bool = True,
         limit: int = 30,
     ) -> list[dict[str, Any]]:
-        dt = datetime.strptime(as_of_date, "%Y-%m-%d")
-        since_date = (dt - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+        dt = date.fromisoformat(as_of_date)
+        since_date = (dt - timedelta(days=lookback_days)).isoformat()
         threshold_clause = "AND meets_threshold = 1" if only_threshold else ""
         rows = self.conn.execute(
             f"""
@@ -784,3 +908,75 @@ class BriefingStorage:
             "briefing_days": days_cnt,
             "latest_day": latest_day,
         }
+
+
+class MetricSeriesCache:
+    """Sorted in-memory cache of metric_values providing exact parity with BriefingStorage queries."""
+
+    def __init__(self, data: dict[str, tuple[list[str], list[MetricSeriesPoint]]]) -> None:
+        self._data = data
+
+    def get_metric_series(
+        self,
+        metric_id: str,
+        *,
+        end_date: str,
+        limit_days: int = 30,
+    ) -> list[MetricSeriesPoint]:
+        entry = self._data.get(metric_id)
+        if not entry or limit_days <= 0:
+            return []
+        dates, points = entry
+        hi = bisect_right(dates, end_date)
+        lo = max(0, hi - limit_days)
+        return list(points[lo:hi])
+
+    def get_metric_series_by_window(
+        self,
+        metric_id: str,
+        *,
+        end_date: str,
+        calendar_days: int,
+        require_full_span: bool = False,
+        slack_days: int = 18,
+        anchor_lookback_days: int = 12,
+    ) -> tuple[list[MetricSeriesPoint], bool]:
+        entry = self._data.get(metric_id)
+        if not entry or not entry[0]:
+            return [], False
+        dates, points = entry
+        end_dt = date.fromisoformat(end_date)
+        start_dt = end_dt - timedelta(days=calendar_days)
+        start_str = start_dt.isoformat()
+        coverage_cutoff = (start_dt + timedelta(days=slack_days)).isoformat()
+
+        earliest = dates[0]
+        has_full_span = earliest <= coverage_cutoff
+        if require_full_span and not has_full_span:
+            return [], False
+
+        lo = bisect_left(dates, start_str)
+        hi = bisect_right(dates, end_date)
+        out = list(points[lo:hi])
+
+        if not out or out[0].date > start_str:
+            anchor_min = (start_dt - timedelta(days=anchor_lookback_days)).isoformat()
+            if lo > 0 and dates[lo - 1] >= anchor_min:
+                out = [points[lo - 1], *out]
+
+        return out, has_full_span
+
+    def get_latest_metric_on_or_before(
+        self,
+        metric_id: str,
+        as_of_date: str,
+    ) -> MetricSeriesPoint | None:
+        entry = self._data.get(metric_id)
+        if not entry:
+            return None
+        dates, points = entry
+        hi = bisect_right(dates, as_of_date)
+        if hi == 0:
+            return None
+        return points[hi - 1]
+

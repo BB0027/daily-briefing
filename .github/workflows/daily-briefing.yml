@@ -27,8 +27,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,29 +43,19 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Set up Python 3.12
-        run: uv python install 3.12
-
-      - name: Install project dependencies
+      - name: Set up Python 3.12 and dependencies
         run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e .
 
-      - name: Cache Playwright Chromium
+      - name: Ensure Chromium available for Playwright
         if: ${{ !inputs.skip_playwright }}
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
-
-      - name: Install Playwright Chromium
-        if: ${{ !inputs.skip_playwright && steps.pw-cache.outputs.cache-hit != 'true' }}
-        run: .venv/bin/playwright install --with-deps chromium
-
-      - name: Install Playwright system deps (cache hit)
-        if: ${{ !inputs.skip_playwright && steps.pw-cache.outputs.cache-hit == 'true' }}
-        run: .venv/bin/playwright install-deps chromium
+        run: |
+          if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1; then
+            echo "Using preinstalled system Chrome/Chromium."
+          else
+            .venv/bin/playwright install --with-deps chromium
+          fi
 
       - name: Run daily briefing pipeline
         env:
@@ -70,6 +63,7 @@ jobs:
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
           AI_MODEL: ${{ secrets.AI_MODEL }}
           BRIEFING_TIMEZONE: Asia/Shanghai
+          PLAYWRIGHT_USE_SYSTEM_CHROME: "1"
         run: |
           ARGS=""
           if [ "${{ inputs.skip_playwright }}" = "true" ]; then
@@ -100,13 +94,6 @@ jobs:
         with:
           path: dist
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

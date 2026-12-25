@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+from functools import lru_cache
 from pathlib import Path
 
 
+@lru_cache(maxsize=256)
 def load_logo_data_uri(series_id: str, project_root: Path) -> str:
     """Load a local PNG/SVG brand logo under assets/logos/ as an inline data URI."""
     logos_dir = project_root / "assets" / "logos"

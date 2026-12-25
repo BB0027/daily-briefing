@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from ..charts.svg import (
     render_overlay_chart_svg,
 )
 from ..config import AppConfig
-from ..storage import BriefingStorage, MetricSeriesPoint
+from ..storage import BriefingStorage, MetricSeriesCache, MetricSeriesPoint
 
 WEEKDAYS_ZH = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
@@ -297,12 +297,12 @@ def build_view_context(
     generated_at: str,
     is_archive_page: bool = False,
     archive_days: list[dict[str, Any]] | None = None,
+    series_cache: MetricSeriesCache | None = None,
 ) -> dict[str, Any]:
-    """Assemble full template context from SQLite for a given briefing date."""
-    dt = datetime.strptime(briefing_date, "%Y-%m-%d")
+    """Assemble full template context from SQLite (or preloaded series cache) for a given briefing date."""
+    reader: BriefingStorage | MetricSeriesCache = series_cache if series_cache is not None else storage
+    dt = date.fromisoformat(briefing_date)
     weekday_zh = WEEKDAYS_ZH[dt.weekday()]
-
-    from datetime import timedelta
 
     up_color = config.site.up_color
     theme_name = config.site.theme
@@ -310,13 +310,13 @@ def build_view_context(
     long_years = config.site.long_trend_years
     long_calendar_days = long_years * 365 + 1
 
-    win_30d_start = (dt - timedelta(days=trend_days)).strftime("%Y-%m-%d")
-    win_5y_start = (dt - timedelta(days=long_calendar_days)).strftime("%Y-%m-%d")
+    win_30d_start = (dt - timedelta(days=trend_days)).isoformat()
+    win_5y_start = (dt - timedelta(days=long_calendar_days)).isoformat()
 
     # Pre-load global benchmark 5-year series so stocks can compare against their home index across boards
     global_benchmarks: dict[str, list[MetricSeriesPoint]] = {}
     for bench_id in ("sp500", "sse", "hsi", "gold_comex"):
-        b_series, _ = storage.get_metric_series_by_window(
+        b_series, _ = reader.get_metric_series_by_window(
             bench_id,
             end_date=briefing_date,
             calendar_days=long_calendar_days,
@@ -343,19 +343,19 @@ def build_view_context(
         loaded_series: list[tuple[Any, str, list[MetricSeriesPoint], list[MetricSeriesPoint], bool, MetricSeriesPoint | None]] = []
         for idx, item in enumerate(group.items):
             series_color = item.color or DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
-            series_30d, _ = storage.get_metric_series_by_window(
+            series_30d, _ = reader.get_metric_series_by_window(
                 item.id,
                 end_date=briefing_date,
                 calendar_days=trend_days,
                 require_full_span=False,
             )
-            series_5y, has_full_5y = storage.get_metric_series_by_window(
+            series_5y, has_full_5y = reader.get_metric_series_by_window(
                 item.id,
                 end_date=briefing_date,
                 calendar_days=long_calendar_days,
                 require_full_span=False,
             )
-            latest = series_30d[-1] if series_30d else storage.get_latest_metric_on_or_before(item.id, briefing_date)
+            latest = series_30d[-1] if series_30d else reader.get_latest_metric_on_or_before(item.id, briefing_date)
             loaded_series.append((item, series_color, series_30d, series_5y, has_full_5y, latest))
 
         has_mixed_kinds = any(it.is_index for it, *_ in loaded_series) and any(
@@ -379,7 +379,7 @@ def build_view_context(
                 cap_on_date: float | None = None
                 cap_pts_5y: list[MetricSeriesPoint] = []
                 if cap_usd_latest and cap_usd_latest > 0:
-                    global_latest = storage.get_latest_metric_on_or_before(item.id, "9999-12-31")
+                    global_latest = reader.get_latest_metric_on_or_before(item.id, "9999-12-31")
                     ref_price = (
                         global_latest.value
                         if (global_latest is not None and global_latest.value > 0)
@@ -1130,21 +1130,21 @@ def build_view_context(
         for idx, mitem in enumerate(enabled_items):
             series_color = mitem.color or DEFAULT_SERIES_PALETTE[idx % len(DEFAULT_SERIES_PALETTE)]
             anchor_days = 105 if mitem.frequency == "季度" else (45 if mitem.frequency == "月度" else 12)
-            series_1y, _ = storage.get_metric_series_by_window(
+            series_1y, _ = reader.get_metric_series_by_window(
                 mitem.id,
                 end_date=briefing_date,
                 calendar_days=long_calendar_days,
                 require_full_span=False,
                 anchor_lookback_days=anchor_days,
             )
-            series_30d, _ = storage.get_metric_series_by_window(
+            series_30d, _ = reader.get_metric_series_by_window(
                 mitem.id,
                 end_date=briefing_date,
                 calendar_days=trend_days,
                 require_full_span=False,
                 anchor_lookback_days=12,
             )
-            latest = series_1y[-1] if series_1y else storage.get_latest_metric_on_or_before(mitem.id, briefing_date)
+            latest = series_1y[-1] if series_1y else reader.get_latest_metric_on_or_before(mitem.id, briefing_date)
 
             if latest is not None:
                 total_metrics_ok += 1
@@ -1334,7 +1334,7 @@ def build_view_context(
         custom_cards: list[dict[str, Any]] = []
         custom_overlay: list[OverlaySeries] = []
         for idx, cm in enumerate(enabled_custom):
-            series = storage.get_metric_series(cm.id, end_date=briefing_date, limit_days=trend_days)
+            series = reader.get_metric_series(cm.id, end_date=briefing_date, limit_days=trend_days)
             latest = series[-1] if series else None
             if latest is not None:
                 total_metrics_ok += 1
@@ -1464,7 +1464,7 @@ def build_view_context(
             # Deduplicate identical headlines or identical (person, kind) across mirrors within 4 days
             def _within_days(d1: str, d2: str, max_days: int = 4) -> bool:
                 try:
-                    return abs((datetime.strptime(d1, "%Y-%m-%d") - datetime.strptime(d2, "%Y-%m-%d")).days) <= max_days
+                    return abs((date.fromisoformat(d1) - date.fromisoformat(d2)).days) <= max_days
                 except ValueError:
                     return d1 == d2
 
@@ -1612,6 +1612,8 @@ def render_static_site(
             },
         )
 
+    series_cache = storage.load_series_cache()
+
     # 1. Render latest index.html
     latest_ctx = build_view_context(
         config,
@@ -1620,6 +1622,7 @@ def render_static_site(
         generated_at=generated_at,
         is_archive_page=False,
         archive_days=all_days,
+        series_cache=series_cache,
     )
     index_path = dist_dir / "index.html"
     index_path.write_text(briefing_tpl.render(**latest_ctx), encoding="utf-8")
@@ -1629,14 +1632,23 @@ def render_static_site(
     for day in all_days:
         d_str = day["date"]
         d_gen = day.get("generated_at") or generated_at
-        day_ctx = build_view_context(
-            config,
-            storage,
-            briefing_date=d_str,
-            generated_at=d_gen,
-            is_archive_page=True,
-            archive_days=all_days,
-        )
+        if d_str == briefing_date:
+            day_ctx = {
+                **latest_ctx,
+                "is_archive_page": True,
+                "root_prefix": "../",
+                "generated_at": d_gen,
+            }
+        else:
+            day_ctx = build_view_context(
+                config,
+                storage,
+                briefing_date=d_str,
+                generated_at=d_gen,
+                is_archive_page=True,
+                archive_days=all_days,
+                series_cache=series_cache,
+            )
         out_file = archive_dir / f"{d_str}.html"
         out_file.write_text(briefing_tpl.render(**day_ctx), encoding="utf-8")
         written.append(out_file)

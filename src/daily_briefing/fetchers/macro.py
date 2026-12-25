@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urljoin
@@ -102,11 +103,12 @@ def _build_result(
     )
 
 
-def _new_http_client(timeout_sec: float = 12.0) -> httpx.Client:
+def _new_http_client(timeout_sec: float = 12.0, connect_sec: float = 5.0) -> httpx.Client:
     return httpx.Client(
-        timeout=httpx.Timeout(timeout_sec, connect=6.0),
+        timeout=httpx.Timeout(timeout_sec, connect=connect_sec),
         headers=DEFAULT_HEADERS,
         follow_redirects=True,
+        limits=httpx.Limits(max_connections=16, max_keepalive_connections=10),
     )
 
 
@@ -130,32 +132,58 @@ def fetch_cfets_dr007(
         "X-Requested-With": "XMLHttpRequest",
     }
 
+    windows: list[tuple[date, date]] = []
+    cur_end = end_dt
+    while cur_end >= start_dt:
+        cur_start = max(start_dt, cur_end - timedelta(days=84))
+        windows.append((cur_start, cur_end))
+        cur_end = cur_start - timedelta(days=1)
+
+    def _fetch_window(client: httpx.Client, w_start: date, w_end: date) -> list[tuple[str, float]]:
+        payload = {
+            "lang": "CN",
+            "startDate": w_start.isoformat(),
+            "endDate": w_end.isoformat(),
+            "pageSize": "100",
+            "pageNum": "1",
+        }
+        resp = client.post(CFETS_FRR_URL, data=payload, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
+        out: list[tuple[str, float]] = []
+        for rec in data.get("records") or []:
+            d_str = str(rec.get("lfiProducDate") or "")[:10]
+            fr_map = rec.get("frValueMap") or {}
+            val = _parse_float(fr_map.get("FDR007"))
+            if len(d_str) == 10 and val is not None and val > 0:
+                out.append((d_str, round(val, 4)))
+        return out
+
     try:
-        with _new_http_client(timeout_sec=12.0) as client:
-            # CFETS returns up to ~60 trading days cleanly per ~85-day POST window
-            cur_end = end_dt
-            while cur_end >= start_dt:
-                cur_start = max(start_dt, cur_end - timedelta(days=84))
-                payload = {
-                    "lang": "CN",
-                    "startDate": cur_start.isoformat(),
-                    "endDate": cur_end.isoformat(),
-                    "pageSize": "100",
-                    "pageNum": "1",
-                }
+        with _new_http_client(timeout_sec=8.0, connect_sec=4.0) as client:
+            if windows:
+                first_start, first_end = windows[0]
                 try:
-                    resp = client.post(CFETS_FRR_URL, data=payload, headers=headers)
-                    resp.raise_for_status()
-                    data = resp.json()
-                    for rec in data.get("records") or []:
-                        d_str = str(rec.get("lfiProducDate") or "")[:10]
-                        fr_map = rec.get("frValueMap") or {}
-                        val = _parse_float(fr_map.get("FDR007"))
-                        if len(d_str) == 10 and val is not None and val > 0:
-                            points.append((d_str, round(val, 4)))
+                    points.extend(_fetch_window(client, first_start, first_end))
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    # Fail fast immediately when CFETS endpoint is unreachable
+                    last_err = str(exc)
+                    windows = []
                 except Exception as exc:
                     last_err = str(exc)
-                cur_end = cur_start - timedelta(days=1)
+
+            remaining = windows[1:]
+            if remaining:
+                with ThreadPoolExecutor(max_workers=min(4, len(remaining))) as pool:
+                    futs = [
+                        pool.submit(_fetch_window, client, w_start, w_end)
+                        for w_start, w_end in remaining
+                    ]
+                    for fut in futs:
+                        try:
+                            points.extend(fut.result())
+                        except Exception as exc:
+                            last_err = str(exc)
     except Exception as exc:
         last_err = str(exc)
 
@@ -252,63 +280,87 @@ def fetch_eastmoney_bpi_yoy(
     yoy_pts: list[tuple[str, float]] = []
     err = ""
 
+    def _get_bpi_page(client: httpx.Client, page: int, page_size: int) -> list[dict[str, Any]]:
+        resp = client.get(
+            EM_DATACENTER_URL,
+            params={
+                "reportName": "RPT_INDUSTRY_INDEX",
+                "columns": "REPORT_DATE,INDICATOR_VALUE,CHANGERATE_1Y",
+                "filter": '(INDICATOR_ID="EMI00662535")',
+                "pageNumber": page,
+                "pageSize": page_size,
+                "sortColumns": "REPORT_DATE",
+                "sortTypes": "-1",
+            },
+        )
+        resp.raise_for_status()
+        return (resp.json().get("result") or {}).get("data") or []
+
     try:
         with _new_http_client(timeout_sec=12.0) as client:
-            # Fetch ~2.2 years of raw index values so YoY can always be computed cleanly if API omits CHANGERATE_1Y
             all_rows: list[dict[str, Any]] = []
-            for page in (1, 2):
-                resp = client.get(
-                    EM_DATACENTER_URL,
-                    params={
-                        "reportName": "RPT_INDUSTRY_INDEX",
-                        "columns": "REPORT_DATE,INDICATOR_VALUE,CHANGERATE_1Y",
-                        "filter": '(INDICATOR_ID="EMI00662535")',
-                        "pageNumber": page,
-                        "pageSize": 450,
-                        "sortColumns": "REPORT_DATE",
-                        "sortTypes": "-1",
-                    },
-                )
-                resp.raise_for_status()
-                rows = (resp.json().get("result") or {}).get("data") or []
-                if not rows:
-                    break
-                all_rows.extend(rows)
+            need_full_pages = True
 
-            raw_series: list[tuple[str, float, float | None]] = []
-            for row in all_rows:
-                d_str = str(row.get("REPORT_DATE") or "")[:10]
-                val = _parse_float(row.get("INDICATOR_VALUE"))
-                yoy_api = _parse_float(row.get("CHANGERATE_1Y"))
-                if len(d_str) == 10 and val is not None and val > 0:
-                    raw_series.append((d_str, val, yoy_api))
+            if lookback_days <= 90:
+                inc_rows = _get_bpi_page(client, 1, 80)
+                in_win = [
+                    (
+                        str(row.get("REPORT_DATE") or "")[:10],
+                        _parse_float(row.get("CHANGERATE_1Y")),
+                    )
+                    for row in inc_rows
+                ]
+                in_win = [(d, y) for d, y in in_win if len(d) == 10 and d >= cutoff_str]
+                if in_win and all(y is not None for _, y in in_win):
+                    yoy_pts = [(d, round(float(y), 2)) for d, y in in_win]
+                    need_full_pages = False
 
-            # Deduplicate & sort ascending
-            by_date: dict[str, tuple[float, float | None]] = {}
-            for d_str, val, yoy_api in raw_series:
-                by_date[d_str] = (val, yoy_api)
-            sorted_dates = sorted(by_date.keys())
+            if need_full_pages:
+                # Fetch ~2.2 years of raw index values concurrently so YoY can always be computed cleanly if API omits CHANGERATE_1Y
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(_get_bpi_page, client, 1, 450)
+                    f2 = pool.submit(_get_bpi_page, client, 2, 450)
+                    rows1 = f1.result()
+                    if rows1:
+                        all_rows.extend(rows1)
+                        rows2 = f2.result()
+                        if rows2:
+                            all_rows.extend(rows2)
 
-            for idx, d_str in enumerate(sorted_dates):
-                if d_str < cutoff_str:
-                    continue
-                val, yoy_api = by_date[d_str]
-                if yoy_api is not None:
-                    yoy_pts.append((d_str, round(yoy_api, 2)))
-                    continue
-                # Fallback: compute exact 1-year YoY against closest observation <= d - 365 days
-                d_dt = datetime.strptime(d_str, "%Y-%m-%d").date()
-                target_prev = (d_dt - timedelta(days=365)).isoformat()
-                min_prev = (d_dt - timedelta(days=385)).isoformat()
-                prev_val: float | None = None
-                for j in range(idx - 1, -1, -1):
-                    cand_d = sorted_dates[j]
-                    if cand_d <= target_prev:
-                        if cand_d >= min_prev:
-                            prev_val = by_date[cand_d][0]
-                        break
-                if prev_val and prev_val > 0:
-                    yoy_pts.append((d_str, round(((val / prev_val) - 1.0) * 100.0, 2)))
+                raw_series: list[tuple[str, float, float | None]] = []
+                for row in all_rows:
+                    d_str = str(row.get("REPORT_DATE") or "")[:10]
+                    val = _parse_float(row.get("INDICATOR_VALUE"))
+                    yoy_api = _parse_float(row.get("CHANGERATE_1Y"))
+                    if len(d_str) == 10 and val is not None and val > 0:
+                        raw_series.append((d_str, val, yoy_api))
+
+                # Deduplicate & sort ascending
+                by_date: dict[str, tuple[float, float | None]] = {}
+                for d_str, val, yoy_api in raw_series:
+                    by_date[d_str] = (val, yoy_api)
+                sorted_dates = sorted(by_date.keys())
+
+                for idx, d_str in enumerate(sorted_dates):
+                    if d_str < cutoff_str:
+                        continue
+                    val, yoy_api = by_date[d_str]
+                    if yoy_api is not None:
+                        yoy_pts.append((d_str, round(yoy_api, 2)))
+                        continue
+                    # Fallback: compute exact 1-year YoY against closest observation <= d - 365 days
+                    d_dt = date.fromisoformat(d_str)
+                    target_prev = (d_dt - timedelta(days=365)).isoformat()
+                    min_prev = (d_dt - timedelta(days=385)).isoformat()
+                    prev_val: float | None = None
+                    for j in range(idx - 1, -1, -1):
+                        cand_d = sorted_dates[j]
+                        if cand_d <= target_prev:
+                            if cand_d >= min_prev:
+                                prev_val = by_date[cand_d][0]
+                            break
+                    if prev_val and prev_val > 0:
+                        yoy_pts.append((d_str, round(((val / prev_val) - 1.0) * 100.0, 2)))
     except Exception as exc:
         err = str(exc)
 
@@ -332,7 +384,7 @@ def _parse_eastmoney_month_end(row: dict[str, Any]) -> str | None:
     d_str = str(row.get("REPORT_DATE") or "")[:10]
     if len(d_str) == 10:
         try:
-            dt = datetime.strptime(d_str, "%Y-%m-%d")
+            dt = date.fromisoformat(d_str)
             return _month_end_date(dt.year, dt.month)
         except ValueError:
             pass
@@ -350,48 +402,57 @@ def fetch_eastmoney_customs_retail(*, months: int = 20) -> dict[str, MacroFetchR
     err_exp = ""
     err_ret = ""
 
-    with _new_http_client(timeout_sec=12.0) as client:
-        # Customs Exports YoY (USD, single-month YoY)
+    def _fetch_customs(client: httpx.Client) -> list[tuple[str, float]]:
+        resp = client.get(
+            EM_DATACENTER_URL,
+            params={
+                "reportName": "RPT_ECONOMY_CUSTOMS",
+                "columns": "REPORT_DATE,TIME,EXIT_BASE_SAME,EXIT_ACCUMULATE_SAME",
+                "pageNumber": 1,
+                "pageSize": months,
+                "sortColumns": "REPORT_DATE",
+                "sortTypes": "-1",
+            },
+        )
+        resp.raise_for_status()
+        out: list[tuple[str, float]] = []
+        for row in (resp.json().get("result") or {}).get("data") or []:
+            m_end = _parse_eastmoney_month_end(row)
+            val = _parse_float(row.get("EXIT_BASE_SAME"))
+            if m_end and val is not None:
+                out.append((m_end, round(val, 2)))
+        return out
+
+    def _fetch_retail(client: httpx.Client) -> list[tuple[str, float]]:
+        resp = client.get(
+            EM_DATACENTER_URL,
+            params={
+                "reportName": "RPT_ECONOMY_TOTAL_RETAIL",
+                "columns": "REPORT_DATE,TIME,RETAIL_TOTAL_SAME,RETAIL_ACCUMULATE_SAME",
+                "pageNumber": 1,
+                "pageSize": months,
+                "sortColumns": "REPORT_DATE",
+                "sortTypes": "-1",
+            },
+        )
+        resp.raise_for_status()
+        out: list[tuple[str, float]] = []
+        for row in (resp.json().get("result") or {}).get("data") or []:
+            m_end = _parse_eastmoney_month_end(row)
+            val = _parse_float(row.get("RETAIL_TOTAL_SAME"))
+            if m_end and val is not None:
+                out.append((m_end, round(val, 2)))
+        return out
+
+    with _new_http_client(timeout_sec=12.0) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        f_exp = pool.submit(_fetch_customs, client)
+        f_ret = pool.submit(_fetch_retail, client)
         try:
-            resp = client.get(
-                EM_DATACENTER_URL,
-                params={
-                    "reportName": "RPT_ECONOMY_CUSTOMS",
-                    "columns": "REPORT_DATE,TIME,EXIT_BASE_SAME,EXIT_ACCUMULATE_SAME",
-                    "pageNumber": 1,
-                    "pageSize": months,
-                    "sortColumns": "REPORT_DATE",
-                    "sortTypes": "-1",
-                },
-            )
-            resp.raise_for_status()
-            for row in (resp.json().get("result") or {}).get("data") or []:
-                m_end = _parse_eastmoney_month_end(row)
-                val = _parse_float(row.get("EXIT_BASE_SAME"))
-                if m_end and val is not None:
-                    export_pts.append((m_end, round(val, 2)))
+            export_pts = f_exp.result()
         except Exception as exc:
             err_exp = str(exc)
-
-        # Total Retail Sales of Consumer Goods YoY (single-month YoY)
         try:
-            resp = client.get(
-                EM_DATACENTER_URL,
-                params={
-                    "reportName": "RPT_ECONOMY_TOTAL_RETAIL",
-                    "columns": "REPORT_DATE,TIME,RETAIL_TOTAL_SAME,RETAIL_ACCUMULATE_SAME",
-                    "pageNumber": 1,
-                    "pageSize": months,
-                    "sortColumns": "REPORT_DATE",
-                    "sortTypes": "-1",
-                },
-            )
-            resp.raise_for_status()
-            for row in (resp.json().get("result") or {}).get("data") or []:
-                m_end = _parse_eastmoney_month_end(row)
-                val = _parse_float(row.get("RETAIL_TOTAL_SAME"))
-                if m_end and val is not None:
-                    retail_pts.append((m_end, round(val, 2)))
+            retail_pts = f_ret.result()
         except Exception as exc:
             err_ret = str(exc)
 
@@ -530,14 +591,110 @@ def _prev_ym(ym: str, months_back: int) -> str:
     return f"{total // 12:04d}-{(total % 12) + 1:02d}"
 
 
+PBOC_METRIC_IDS: tuple[str, ...] = (
+    "macro_shrz_stock_yoy",
+    "macro_shrz_flow_yoy",
+    "macro_corp_ml_loan_yoy",
+    "macro_gov_bond_yoy",
+)
+
+
+def _fetch_pboc_shrz_tables(
+    client: httpx.Client,
+    yurl: str,
+    yhtml: str,
+) -> tuple[dict[str, float], dict[str, float], dict[str, float], str]:
+    """Fetch and parse PBOC 社会融资规模 stock and flow HTML tables for one year page."""
+    s_map: dict[str, float] = {}
+    g_map: dict[str, float] = {}
+    f_map: dict[str, float] = {}
+    err = ""
+    sh_m = re.search(r'href="([^"]+)"[^>]*>[^<]*社会融资规模', yhtml)
+    if not sh_m:
+        return s_map, g_map, f_map, err
+    sh_url = urljoin(yurl, sh_m.group(1))
+    try:
+        sh_html = _decode_chinese_html(client.get(sh_url).content)
+        htms = re.findall(r'href="([^"]+\.htm)"', sh_html, re.I)
+        found_stock = False
+        found_flow = False
+        for h_rel in htms[:4]:
+            t_html = _decode_chinese_html(client.get(urljoin(sh_url, h_rel)).content)
+            if "社会融资规模存量统计表" in t_html:
+                s_yoy, g_yoy = parse_pboc_afre_stock_table(t_html)
+                s_map.update(s_yoy)
+                g_map.update(g_yoy)
+                found_stock = True
+            elif "社会融资规模增量统计表" in t_html:
+                f_map.update(parse_pboc_afre_flow_table(t_html))
+                found_flow = True
+            if found_stock and found_flow:
+                break
+    except Exception as exc:
+        err = f"社融表失败: {exc}"
+    return s_map, g_map, f_map, err
+
+
+def _fetch_pboc_year(
+    client: httpx.Client,
+    yr: str,
+    yurl: str,
+    *,
+    prefetched_yhtml: str | None = None,
+    prefetched_shrz: tuple[dict[str, float], dict[str, float], dict[str, float], str] | None = None,
+) -> tuple[str, dict[str, float], dict[str, float], dict[str, float], dict[str, float], str]:
+    s_map: dict[str, float] = {}
+    g_map: dict[str, float] = {}
+    f_map: dict[str, float] = {}
+    bal_map: dict[str, float] = {}
+    err = ""
+
+    if prefetched_yhtml is not None:
+        yhtml = prefetched_yhtml
+    else:
+        try:
+            yhtml = _decode_chinese_html(client.get(yurl).content)
+        except Exception as exc:
+            return yr, s_map, g_map, f_map, bal_map, f"PBOC {yr} 年目录失败: {exc}"
+
+    if prefetched_shrz is not None:
+        s_map, g_map, f_map, sh_err = prefetched_shrz
+    else:
+        s_map, g_map, f_map, sh_err = _fetch_pboc_shrz_tables(client, yurl, yhtml)
+    if sh_err:
+        err = f"PBOC {yr} {sh_err}"
+
+    xd_m = re.search(r'href="([^"]+)"[^>]*>[^<]*金融机构信贷收支统计', yhtml)
+    if xd_m:
+        xd_url = urljoin(yurl, xd_m.group(1))
+        try:
+            xd_html = _decode_chinese_html(client.get(xd_url).content)
+            htms = re.findall(r'href="([^"]+\.htm)"', xd_html, re.I)
+            for h_rel in htms[:3]:
+                t_html = _decode_chinese_html(client.get(urljoin(xd_url, h_rel)).content)
+                if "金融机构本外币信贷收支表" in t_html:
+                    bal_map.update(parse_pboc_credit_balance_table(t_html))
+                    break
+        except Exception as exc:
+            err = f"PBOC {yr} 信贷表失败: {exc}"
+
+    return yr, s_map, g_map, f_map, bal_map, err
+
+
 def fetch_pboc_credit_series(
     *,
     as_of: date | None = None,
     years_back: int = 3,
+    existing_dates_by_metric: dict[str, set[str]] | None = None,
 ) -> dict[str, MacroFetchResult]:
     t0 = time.monotonic()
     ref_year = (as_of or date.today()).year
     target_years = {str(y) for y in range(ref_year - years_back, ref_year + 1)}
+
+    all_have_history = bool(
+        existing_dates_by_metric
+        and all(len(existing_dates_by_metric.get(mid, set())) >= 18 for mid in PBOC_METRIC_IDS)
+    )
 
     shrz_stock_yoy_map: dict[str, float] = {}
     gov_bond_yoy_map: dict[str, float] = {}
@@ -560,46 +717,63 @@ def fetch_pboc_credit_series(
                 if m_yr and m_yr.group(1) in target_years:
                     year_pages[m_yr.group(1)] = urljoin(PBOC_INDEX_URL, href)
 
-            for yr in sorted(year_pages.keys()):
-                yurl = year_pages[yr]
+            prefetched_yhtml_by_yr: dict[str, str] = {}
+            prefetched_shrz_by_yr: dict[str, tuple[dict[str, float], dict[str, float], dict[str, float], str]] = {}
+
+            # Fast freshness probe: check only latest year's AFRE stock table when full history is cached
+            if all_have_history and year_pages and existing_dates_by_metric is not None:
+                latest_yr = max(year_pages.keys())
                 try:
-                    yhtml = _decode_chinese_html(client.get(yurl).content)
+                    latest_yhtml = _decode_chinese_html(client.get(year_pages[latest_yr]).content)
+                    prefetched_yhtml_by_yr[latest_yr] = latest_yhtml
+                    shrz_res = _fetch_pboc_shrz_tables(client, year_pages[latest_yr], latest_yhtml)
+                    prefetched_shrz_by_yr[latest_yr] = shrz_res
+                    s_yoy_probe = shrz_res[0]
+                    if s_yoy_probe:
+                        max_ym = max(s_yoy_probe.keys())
+                        newest_pub_date = _month_end_date(int(max_ym[:4]), int(max_ym[5:7]))
+                        min_latest_cached = min(
+                            max(existing_dates_by_metric[mid]) for mid in PBOC_METRIC_IDS
+                        )
+                        if newest_pub_date <= min_latest_cached:
+                            ms = int((time.monotonic() - t0) * 1000)
+                            return {
+                                mid: MacroFetchResult(
+                                    metric_id=mid,
+                                    ok=True,
+                                    history=[],
+                                    fetcher_used="pboc-cache",
+                                    duration_ms=ms,
+                                    note="央行月度数据已缓存，暂无新期发布",
+                                )
+                                for mid in PBOC_METRIC_IDS
+                            }
                 except Exception as exc:
-                    err = f"PBOC {yr} 年目录失败: {exc}"
-                    continue
+                    err = f"PBOC {latest_yr} 探测失败: {exc}"
 
-                # 1) 社会融资规模 (flow + stock HTML tables)
-                sh_m = re.search(r'href="([^"]+)"[^>]*>[^<]*社会融资规模', yhtml)
-                if sh_m:
-                    sh_url = urljoin(yurl, sh_m.group(1))
-                    try:
-                        sh_html = _decode_chinese_html(client.get(sh_url).content)
-                        htms = re.findall(r'href="([^"]+\.htm)"', sh_html, re.I)
-                        for h_rel in htms[:4]:
-                            t_html = _decode_chinese_html(client.get(urljoin(sh_url, h_rel)).content)
-                            if "社会融资规模存量统计表" in t_html:
-                                s_yoy, g_yoy = parse_pboc_afre_stock_table(t_html)
-                                shrz_stock_yoy_map.update(s_yoy)
-                                gov_bond_yoy_map.update(g_yoy)
-                            elif "社会融资规模增量统计表" in t_html:
-                                shrz_flow_map.update(parse_pboc_afre_flow_table(t_html))
-                    except Exception as exc:
-                        err = f"PBOC {yr} 社融表失败: {exc}"
-
-                # 2) 金融机构本外币信贷收支表 -> 企业中长期贷款余额
-                xd_m = re.search(r'href="([^"]+)"[^>]*>[^<]*金融机构信贷收支统计', yhtml)
-                if xd_m:
-                    xd_url = urljoin(yurl, xd_m.group(1))
-                    try:
-                        xd_html = _decode_chinese_html(client.get(xd_url).content)
-                        htms = re.findall(r'href="([^"]+\.htm)"', xd_html, re.I)
-                        for h_rel in htms[:3]:
-                            t_html = _decode_chinese_html(client.get(urljoin(xd_url, h_rel)).content)
-                            if "金融机构本外币信贷收支表" in t_html:
-                                corp_ml_bal_map.update(parse_pboc_credit_balance_table(t_html))
-                                break
-                    except Exception as exc:
-                        err = f"PBOC {yr} 信贷表失败: {exc}"
+            if year_pages:
+                sorted_yrs = sorted(year_pages.keys())
+                with ThreadPoolExecutor(max_workers=min(4, len(sorted_yrs))) as pool:
+                    futs = [
+                        pool.submit(
+                            _fetch_pboc_year,
+                            client,
+                            yr,
+                            year_pages[yr],
+                            prefetched_yhtml=prefetched_yhtml_by_yr.get(yr),
+                            prefetched_shrz=prefetched_shrz_by_yr.get(yr),
+                        )
+                        for yr in sorted_yrs
+                    ]
+                    year_results = [fut.result() for fut in futs]
+                year_results.sort(key=lambda t: t[0])
+                for _, s_map, g_map, f_map, bal_map, yr_err in year_results:
+                    shrz_stock_yoy_map.update(s_map)
+                    gov_bond_yoy_map.update(g_map)
+                    shrz_flow_map.update(f_map)
+                    corp_ml_bal_map.update(bal_map)
+                    if yr_err:
+                        err = yr_err
     except Exception as exc:
         err = str(exc)
 
@@ -743,48 +917,82 @@ def fetch_mof_broad_fiscal_yoy(
     points: list[tuple[str, float]] = []
     err = ""
 
+    def _collect_index_candidates(client: httpx.Client, page_idx: int, seen_urls: set[str]) -> list[tuple[str, str]]:
+        idx_url = MOF_INDEX_BASE + ("index.htm" if page_idx == 0 else f"index_{page_idx}.htm")
+        resp = client.get(idx_url)
+        if resp.status_code != 200:
+            return []
+        html = _decode_chinese_html(resp.content)
+        matches = re.findall(
+            r'<a[^>]+href="([^"]+)"[^>]*title="([^"]*财政收支情况[^"]*)"',
+            html,
+        )
+        if not matches:
+            matches = re.findall(
+                r'<a[^>]+href="([^"]+)"[^>]*>([^<]*财政收支情况[^<]*)</a>',
+                html,
+            )
+        found: list[tuple[str, str]] = []
+        for href, title in matches:
+            full_url = urljoin(idx_url, href)
+            if full_url in seen_urls or not full_url.lower().endswith((".htm", ".html")):
+                continue
+            seen_urls.add(full_url)
+            period_date = parse_mof_period_date(title)
+            if period_date:
+                found.append((period_date, full_url))
+        return found
+
     try:
         with _new_http_client(timeout_sec=12.0) as client:
             seen_urls: set[str] = set()
             candidates: list[tuple[str, str]] = []
-            for p in range(max_pages):
-                idx_url = MOF_INDEX_BASE + ("index.htm" if p == 0 else f"index_{p}.htm")
-                resp = client.get(idx_url)
-                if resp.status_code != 200:
-                    break
-                html = _decode_chinese_html(resp.content)
-                matches = re.findall(
-                    r'<a[^>]+href="([^"]+)"[^>]*title="([^"]*财政收支情况[^"]*)"',
-                    html,
-                )
-                if not matches:
-                    matches = re.findall(
-                        r'<a[^>]+href="([^"]+)"[^>]*>([^<]*财政收支情况[^<]*)</a>',
-                        html,
-                    )
-                for href, title in matches:
-                    full_url = urljoin(idx_url, href)
-                    if full_url in seen_urls or not full_url.lower().endswith((".htm", ".html")):
-                        continue
-                    seen_urls.add(full_url)
-                    period_date = parse_mof_period_date(title)
-                    if period_date:
-                        candidates.append((period_date, full_url))
+            if max_pages > 0:
+                page0 = _collect_index_candidates(client, 0, seen_urls)
+                candidates.extend(page0)
+                page0_has_known = any(d in known for d, _ in page0)
+                if max_pages > 1 and (len(known) < 10 or not page0_has_known):
+                    for p in range(1, max_pages):
+                        more = _collect_index_candidates(client, p, seen_urls)
+                        if not more:
+                            break
+                        candidates.extend(more)
 
-            # Always refresh latest 2 releases, skip older ones already cached in SQLite
             candidates.sort(key=lambda x: x[0], reverse=True)
-            for idx, (p_date, art_url) in enumerate(candidates):
-                if idx >= 2 and p_date in known:
-                    continue
+            uncached = [(p_date, art_url) for p_date, art_url in candidates if p_date not in known]
+
+            if candidates and not uncached and known:
+                ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "macro_broad_fiscal_yoy": MacroFetchResult(
+                        metric_id="macro_broad_fiscal_yoy",
+                        ok=True,
+                        history=[],
+                        fetcher_used="mof-cache",
+                        duration_ms=ms,
+                        note="财政部月度数据已缓存，暂无新期发布",
+                    )
+                }
+
+            def _fetch_one_article(p_date: str, art_url: str) -> tuple[str, float | None, str]:
                 try:
                     art_resp = client.get(art_url)
                     if art_resp.status_code != 200:
-                        continue
+                        return p_date, None, ""
                     yoy = parse_mof_broad_fiscal_yoy(_decode_chinese_html(art_resp.content))
-                    if yoy is not None:
-                        points.append((p_date, yoy))
+                    return p_date, yoy, ""
                 except Exception as exc:
-                    err = f"MOF {p_date} 解析失败: {exc}"
+                    return p_date, None, f"MOF {p_date} 解析失败: {exc}"
+
+            if uncached:
+                with ThreadPoolExecutor(max_workers=min(4, len(uncached))) as pool:
+                    futs = [pool.submit(_fetch_one_article, d, u) for d, u in uncached]
+                    for fut in futs:
+                        p_date, yoy, a_err = fut.result()
+                        if yoy is not None:
+                            points.append((p_date, yoy))
+                        if a_err:
+                            err = a_err
     except Exception as exc:
         err = str(exc)
 
@@ -866,14 +1074,12 @@ def _fetch_ashare_quarter_cashflow(
     report_date: str,
 ) -> dict[str, tuple[float | None, float | None]]:
     """Fetch {security_code: (capex, payroll)} for all non-financial A-shares on `report_date`."""
-    from concurrent.futures import ThreadPoolExecutor
-
     total_pages, first_rows = _fetch_cashflow_page(client, report_date, 1)
     all_rows: list[dict[str, Any]] = list(first_rows)
 
     last_page = min(total_pages, 20)
     if last_page >= 2:
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futs = [
                 pool.submit(_fetch_cashflow_page, client, report_date, p)
                 for p in range(2, last_page + 1)
@@ -980,27 +1186,43 @@ def fetch_ashare_cashflow_yoy(
     capex_pts: list[tuple[str, float]] = []
     pay_pts: list[tuple[str, float]] = []
     quarter_cache: dict[str, dict[str, tuple[float | None, float | None]]] = {}
+    quarter_errs: dict[str, str] = {}
     err = ""
     last_n = 0
 
+    unique_req: list[str] = []
+    for q_str in quarters_to_compute:
+        prev_q = f"{int(q_str[:4]) - 1}{q_str[4:]}"
+        for req_q in (q_str, prev_q):
+            if req_q not in unique_req:
+                unique_req.append(req_q)
+
     with _new_http_client(timeout_sec=20.0) as client:
+        with ThreadPoolExecutor(max_workers=min(4, len(unique_req))) as pool:
+            futs = {
+                req_q: pool.submit(_fetch_ashare_quarter_cashflow, client, req_q)
+                for req_q in unique_req
+            }
+            for req_q, fut in futs.items():
+                try:
+                    quarter_cache[req_q] = fut.result()
+                except Exception as exc:
+                    quarter_errs[req_q] = str(exc)
+
         for q_str in quarters_to_compute:
             prev_q = f"{int(q_str[:4]) - 1}{q_str[4:]}"
-            try:
-                for req_q in (q_str, prev_q):
-                    if req_q not in quarter_cache:
-                        quarter_cache[req_q] = _fetch_ashare_quarter_cashflow(client, req_q)
-                c_yoy, p_yoy, matched = compute_same_cohort_yoy(
-                    quarter_cache[q_str], quarter_cache[prev_q]
-                )
-                last_n = matched
-                if c_yoy is not None:
-                    capex_pts.append((q_str, c_yoy))
-                if p_yoy is not None:
-                    pay_pts.append((q_str, p_yoy))
-            except Exception as exc:
-                err = str(exc)
-                logger.warning("[MACRO ASHARE Q ERR] %s: %s", q_str, exc)
+            if q_str not in quarter_cache or prev_q not in quarter_cache:
+                err = quarter_errs.get(q_str) or quarter_errs.get(prev_q) or err
+                logger.warning("[MACRO ASHARE Q ERR] %s: %s", q_str, err)
+                continue
+            c_yoy, p_yoy, matched = compute_same_cohort_yoy(
+                quarter_cache[q_str], quarter_cache[prev_q]
+            )
+            last_n = matched
+            if c_yoy is not None:
+                capex_pts.append((q_str, c_yoy))
+            if p_yoy is not None:
+                pay_pts.append((q_str, p_yoy))
 
     ms = int((time.monotonic() - t0) * 1000)
     note_suffix = f" (匹配 {last_n} 家)" if last_n else ""
@@ -1041,11 +1263,20 @@ def fetch_macro_provider(
             lookback_days=420 if need_full else 45, as_of=as_of
         )
     if provider == "em_bpi":
-        return fetch_eastmoney_bpi_yoy(lookback_days=420, as_of=as_of)
+        need_full = len(existing.get("macro_bpi_yoy", set())) < 180
+        return fetch_eastmoney_bpi_yoy(lookback_days=420 if need_full else 45, as_of=as_of)
     if provider == "em_customs_retail":
-        return fetch_eastmoney_customs_retail(months=20)
+        need_full = (
+            len(existing.get("macro_export_yoy", set())) < 12
+            or len(existing.get("macro_retail_yoy", set())) < 12
+        )
+        return fetch_eastmoney_customs_retail(months=20 if need_full else 6)
     if provider == "pboc_credit":
-        return fetch_pboc_credit_series(as_of=as_of, years_back=3)
+        return fetch_pboc_credit_series(
+            as_of=as_of,
+            years_back=3,
+            existing_dates_by_metric=existing,
+        )
     if provider == "mof_fiscal":
         return fetch_mof_broad_fiscal_yoy(
             existing_dates=existing.get("macro_broad_fiscal_yoy", set()),

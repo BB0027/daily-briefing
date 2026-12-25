@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -21,6 +23,72 @@ WAF_MARKERS = (
     "人机验证",
     "安全检查",
 )
+
+HARD_NETWORK_ERROR_TOKENS = (
+    "network is unreachable",
+    "name or service not known",
+    "nodename nor servname",
+    "no route to host",
+    "connection refused",
+    "temporary failure in name resolution",
+)
+
+DEFAULT_HTTP_HEADERS = {
+    "User-Agent": DEFAULT_USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
+
+
+class HttpFetchSession:
+    """Thread-safe pooled httpx client with per-host concurrency throttling."""
+
+    def __init__(self, *, max_per_host: int = 3) -> None:
+        self.max_per_host = max(1, max_per_host)
+        self._lock = threading.Lock()
+        self._host_locks: dict[str, threading.Semaphore] = {}
+        self.client = httpx.Client(
+            timeout=httpx.Timeout(12.0, connect=5.0),
+            follow_redirects=True,
+            verify=False,
+            headers=DEFAULT_HTTP_HEADERS,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+        )
+
+    def _get_host_semaphore(self, host: str) -> threading.Semaphore:
+        with self._lock:
+            sem = self._host_locks.get(host)
+            if sem is None:
+                sem = threading.Semaphore(self.max_per_host)
+                self._host_locks[host] = sem
+            return sem
+
+    def get(self, url: str, *, timeout: float | None = None) -> httpx.Response:
+        host = urlparse(url).hostname or ""
+        sem = self._get_host_semaphore(host)
+        req_timeout = (
+            httpx.Timeout(timeout, connect=min(5.0, timeout))
+            if timeout is not None
+            else httpx.USE_CLIENT_DEFAULT
+        )
+        with sem:
+            return self.client.get(url, timeout=req_timeout)
+
+    def close(self) -> None:
+        self.client.close()
+
+    def __enter__(self) -> HttpFetchSession:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+def _is_hard_network_error(exc: Exception) -> bool:
+    if isinstance(exc, httpx.ConnectError):
+        return True
+    msg = str(exc).lower()
+    return any(tok in msg for tok in HARD_NETWORK_ERROR_TOKENS)
 
 
 def decode_html_bytes(raw: bytes, header_charset: str | None = None, forced: str | None = None) -> str:
@@ -69,6 +137,7 @@ def fetch_page(
     wait_selector: str | None = None,
     encoding: str | None = None,
     timeout_seconds: float = 15.0,
+    http_session: HttpFetchSession | None = None,
 ) -> WebPageResult:
     """Fetch a webpage using httpx (lightweight) and/or Playwright (headless Chromium)."""
     if fetcher == "playwright":
@@ -84,42 +153,42 @@ def fetch_page(
     start = time.monotonic()
     last_error = ""
     status_code = 0
+    skip_pw_fallback = False
     try:
-        headers = {
-            "User-Agent": DEFAULT_USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        }
-        with httpx.Client(
-            timeout=timeout_seconds,
-            follow_redirects=True,
-            verify=False,
-            headers=headers,
-        ) as client:
-            resp = client.get(url)
-            status_code = resp.status_code
-            if status_code < 400:
-                html = decode_html_bytes(
-                    resp.content,
-                    header_charset=resp.charset_encoding,
-                    forced=encoding,
+        if http_session is not None:
+            resp = http_session.get(url, timeout=timeout_seconds)
+        else:
+            with httpx.Client(
+                timeout=httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds)),
+                follow_redirects=True,
+                verify=False,
+                headers=DEFAULT_HTTP_HEADERS,
+            ) as client:
+                resp = client.get(url)
+        status_code = resp.status_code
+        if status_code < 400:
+            html = decode_html_bytes(
+                resp.content,
+                header_charset=resp.charset_encoding,
+                forced=encoding,
+            )
+            if not _looks_like_waf_or_empty(html):
+                return WebPageResult(
+                    ok=True,
+                    url=str(resp.url),
+                    html=html,
+                    status_code=status_code,
+                    fetcher_used="httpx",
+                    duration_ms=int((time.monotonic() - start) * 1000),
                 )
-                if not _looks_like_waf_or_empty(html):
-                    return WebPageResult(
-                        ok=True,
-                        url=str(resp.url),
-                        html=html,
-                        status_code=status_code,
-                        fetcher_used="httpx",
-                        duration_ms=int((time.monotonic() - start) * 1000),
-                    )
-                last_error = "Empty or JS-challenge HTML from httpx"
-            else:
-                last_error = f"HTTP {status_code}"
+            last_error = "Empty or JS-challenge HTML from httpx"
+        else:
+            last_error = f"HTTP {status_code}"
     except Exception as exc:
         last_error = f"httpx error: {exc}"
+        skip_pw_fallback = _is_hard_network_error(exc)
 
-    if fallback_playwright and browser is not None:
+    if fallback_playwright and browser is not None and not skip_pw_fallback:
         pw_res = browser.fetch(url, wait_selector=wait_selector)
         if pw_res.ok:
             pw_res.fetcher_used = "playwright (fallback)"
@@ -191,6 +260,8 @@ def fetch_personnel_articles(
     browser: PlaywrightBrowserManager | None = None,
     min_published_date: str | None = None,
     skip_detail_urls: set[str] | None = None,
+    http_session: HttpFetchSession | None = None,
+    detail_workers: int = 4,
 ) -> tuple[list[RawArticle], WebPageResult]:
     """Fetch candidate personnel-change articles from a configured portal."""
     list_res = fetch_page(
@@ -200,6 +271,7 @@ def fetch_personnel_articles(
         browser=browser,
         wait_selector=source.wait_selector,
         encoding=source.encoding,
+        http_session=http_session,
     )
     if not list_res.ok:
         return [], list_res
@@ -209,7 +281,7 @@ def fetch_personnel_articles(
     matched_anchors = soup.select(selector)
     # Guard against transient rate-limit / WAF stub pages (e.g., ccdi.gov.cn ~1.8KB stub)
     if not matched_anchors and selector != "a" and source.fetcher == "web":
-        time.sleep(1.2)
+        time.sleep(0.5)
         retry_res = fetch_page(
             source.url,
             fetcher="web",
@@ -217,6 +289,7 @@ def fetch_personnel_articles(
             browser=browser,
             wait_selector=source.wait_selector,
             encoding=source.encoding,
+            http_session=http_session,
         )
         if retry_res.ok:
             list_res = retry_res
@@ -281,9 +354,9 @@ def fetch_personnel_articles(
 
     if source.fetch_detail and candidates:
         skip_set = skip_detail_urls or set()
-        for art in candidates:
-            if art.url in skip_set:
-                continue
+        to_fetch = [art for art in candidates if art.url not in skip_set]
+
+        def _fetch_one_detail(art: RawArticle) -> None:
             detail_res = fetch_page(
                 art.url,
                 fetcher="web" if source.fetcher == "web" else "playwright",
@@ -291,11 +364,19 @@ def fetch_personnel_articles(
                 browser=browser,
                 encoding=source.encoding,
                 timeout_seconds=10.0,
+                http_session=http_session,
             )
             if detail_res.ok:
                 art.body_text = extract_clean_body(detail_res.html, art.url)
                 if not art.published_date:
                     art.published_date = extract_date_hint(art.body_text[:400], detail_res.html[:2500])
+
+        if len(to_fetch) > 1 and source.fetcher == "web" and detail_workers > 1:
+            with ThreadPoolExecutor(max_workers=min(detail_workers, len(to_fetch))) as pool:
+                list(pool.map(_fetch_one_detail, to_fetch))
+        else:
+            for art in to_fetch:
+                _fetch_one_detail(art)
 
     return candidates, list_res
 
@@ -305,6 +386,7 @@ def fetch_custom_metric(
     *,
     browser: PlaywrightBrowserManager | None = None,
     ai_extractor: Any = None,
+    http_session: HttpFetchSession | None = None,
 ) -> tuple[float | None, str, str, WebPageResult]:
     """Fetch a custom numeric metric via CSS+regex (direct) or LLM JSON Schema (ai_extract).
 
@@ -316,6 +398,7 @@ def fetch_custom_metric(
         fallback_playwright=metric.fallback_playwright,
         browser=browser,
         wait_selector=metric.wait_selector,
+        http_session=http_session,
     )
     if not page.ok:
         return None, metric.mode, page.error, page

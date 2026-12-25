@@ -2,10 +2,21 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date
+from functools import lru_cache
 from html import escape
 
 from ..storage import MetricSeriesPoint
+
+
+@lru_cache(maxsize=4096)
+def _parse_iso_date(date_str: str) -> date:
+    return date.fromisoformat(date_str)
+
+
+@lru_cache(maxsize=4096)
+def _parse_iso_ordinal(date_str: str) -> int:
+    return date.fromisoformat(date_str).toordinal()
 
 DEFAULT_SERIES_PALETTE: tuple[str, ...] = (
     "#111827",
@@ -287,11 +298,11 @@ def _clip_points_to_window_start(
     p_after = points[inside_idx]
     if p_after.date == window_start:
         return points[inside_idx:]
-    d0 = datetime.strptime(p_before.date, "%Y-%m-%d")
-    d1 = datetime.strptime(p_after.date, "%Y-%m-%d")
-    dw = datetime.strptime(window_start, "%Y-%m-%d")
-    span = max(1.0, float((d1 - d0).days))
-    t = max(0.0, min(1.0, (dw - d0).days / span))
+    d0 = _parse_iso_ordinal(p_before.date)
+    d1 = _parse_iso_ordinal(p_after.date)
+    dw = _parse_iso_ordinal(window_start)
+    span = max(1.0, float(d1 - d0))
+    t = max(0.0, min(1.0, (dw - d0) / span))
     interp_val = p_before.value + t * (p_after.value - p_before.value)
     entry_pt = MetricSeriesPoint(date=window_start, value=round(interp_val, 6))
     return [entry_pt, *points[inside_idx:]]
@@ -342,9 +353,9 @@ def render_compact_curve_svg(
 
     axis_start_str = window_start or full_start
     axis_end_str = window_end or full_end
-    axis_start_dt = datetime.strptime(axis_start_str, "%Y-%m-%d")
-    axis_end_dt = datetime.strptime(axis_end_str, "%Y-%m-%d")
-    total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
+    axis_start_ord = _parse_iso_ordinal(axis_start_str)
+    axis_end_ord = _parse_iso_ordinal(axis_end_str)
+    total_span_days = max(1.0, float(axis_end_ord - axis_start_ord))
 
     plot_points = _downsample_series(clipped, max_points=140)
     pad_left = 46.0 if show_price_axis else 4.0
@@ -372,8 +383,7 @@ def render_compact_curve_svg(
 
     coords: list[tuple[float, float]] = []
     for p in plot_points:
-        p_dt = datetime.strptime(p.date, "%Y-%m-%d")
-        x_ratio = (p_dt - axis_start_dt).days / total_span_days
+        x_ratio = (_parse_iso_ordinal(p.date) - axis_start_ord) / total_span_days
         x_ratio = max(0.0, min(1.0, x_ratio))
         x = pad_left + plot_w * x_ratio
         y_ratio = (p.value - vmin) / max(vmax - vmin, 1e-9)
@@ -435,8 +445,8 @@ def render_compact_curve_svg(
 
     event_markup = ""
     if event_date and axis_start_str <= event_date <= axis_end_str:
-        ev_dt = datetime.strptime(event_date, "%Y-%m-%d")
-        ex = pad_left + plot_w * max(0.0, min(1.0, (ev_dt - axis_start_dt).days / total_span_days))
+        ev_ord = _parse_iso_ordinal(event_date)
+        ex = pad_left + plot_w * max(0.0, min(1.0, (ev_ord - axis_start_ord) / total_span_days))
         event_markup = (
             f'<line x1="{ex:.1f}" y1="{pad_top:.1f}" x2="{ex:.1f}" y2="{baseline_y:.1f}" '
             f'stroke="#d97706" stroke-opacity="0.72" stroke-width="1.05" stroke-dasharray="2.5 2.5" />'
@@ -696,7 +706,7 @@ def _estimate_label_width(text: str, font_px: float = 9.0) -> float:
 def _render_timeline_annotations(
     events: list[TimelineEvent],
     *,
-    axis_start_dt: datetime,
+    axis_start_dt: date,
     total_span_days: float,
     pad_left: float,
     plot_w: float,
@@ -708,13 +718,14 @@ def _render_timeline_annotations(
     if not events:
         return ""
     plot_right = pad_left + plot_w
+    axis_start_ord = axis_start_dt.toordinal()
     positioned: list[tuple[float, TimelineEvent]] = []
     for ev in events:
         try:
-            ev_dt = datetime.strptime(ev.date, "%Y-%m-%d")
+            ev_ord = _parse_iso_ordinal(ev.date)
         except ValueError:
             continue
-        xr = (ev_dt - axis_start_dt).days / total_span_days
+        xr = (ev_ord - axis_start_ord) / total_span_days
         if -0.01 <= xr <= 1.01:
             ex = pad_left + plot_w * max(0.0, min(1.0, xr))
             positioned.append((ex, ev))
@@ -994,9 +1005,10 @@ def render_overlay_chart_svg(
         ymin = raw_ymin - y_pad
         ymax = raw_ymax + y_pad
 
-    axis_start_dt = datetime.strptime(window_start, "%Y-%m-%d")
-    axis_end_dt = datetime.strptime(window_end, "%Y-%m-%d")
-    total_span_days = max(1.0, float((axis_end_dt - axis_start_dt).days))
+    axis_start_dt = _parse_iso_date(window_start)
+    axis_end_dt = _parse_iso_date(window_end)
+    axis_start_ord = axis_start_dt.toordinal()
+    total_span_days = max(1.0, float(axis_end_dt.toordinal() - axis_start_ord))
 
     visible_events = [
         ev for ev in (timeline_events or [])
@@ -1169,12 +1181,12 @@ def render_overlay_chart_svg(
                 if cur_m > 12:
                     cur_m = 1
                     cur_y += 1
-                m_dt = datetime(cur_y, cur_m, 1)
+                m_dt = date(cur_y, cur_m, 1)
                 if m_dt >= axis_end_dt:
                     break
                 if cur_m % 2 != 0:
                     continue
-                xr = (m_dt - axis_start_dt).days / total_span_days
+                xr = (m_dt.toordinal() - axis_start_ord) / total_span_days
                 if 0.06 < xr < 0.94:
                     tx = pad_left + plot_w * xr
                     if all(abs(tx - px) >= 64.0 for px in placed_x):
@@ -1189,8 +1201,8 @@ def render_overlay_chart_svg(
             _add_x_tick(pad_left, str(start_yr), "start")
             _add_x_tick(plot_right, window_end[5:], "end")
             for yr in range(start_yr + 1, end_yr + 1):
-                yr_dt = datetime(yr, 1, 1)
-                xr = (yr_dt - axis_start_dt).days / total_span_days
+                yr_dt = date(yr, 1, 1)
+                xr = (yr_dt.toordinal() - axis_start_ord) / total_span_days
                 if 0.04 < xr < 0.96:
                     tx = pad_left + plot_w * xr
                     if all(abs(tx - px) >= 48.0 for px in placed_x):
@@ -1204,8 +1216,7 @@ def render_overlay_chart_svg(
         all_dates = sorted({p.date for _, _, pts in valid_series for p in pts if window_start <= p.date <= window_end})
         placed_x_short: list[float] = []
         for idx_d, d_str in enumerate(all_dates):
-            d_dt = datetime.strptime(d_str, "%Y-%m-%d")
-            xr = max(0.0, min(1.0, (d_dt - axis_start_dt).days / total_span_days))
+            xr = max(0.0, min(1.0, (_parse_iso_ordinal(d_str) - axis_start_ord) / total_span_days))
             tx = pad_left + plot_w * xr
             anchor = "start" if idx_d == 0 else ("end" if idx_d == len(all_dates) - 1 else "middle")
             if all(abs(tx - px) >= 44.0 for px in placed_x_short) or idx_d in (0, len(all_dates) - 1):
@@ -1268,8 +1279,7 @@ def render_overlay_chart_svg(
         plot_pts = _downsample_series(full_pts, max_points=max_pts)
         coords: list[tuple[float, float]] = []
         for p in plot_pts:
-            p_dt = datetime.strptime(p.date, "%Y-%m-%d")
-            x_ratio = max(0.0, min(1.0, (p_dt - axis_start_dt).days / total_span_days))
+            x_ratio = max(0.0, min(1.0, (_parse_iso_ordinal(p.date) - axis_start_ord) / total_span_days))
             x = pad_left + plot_w * x_ratio
             y = map_y(to_y_space(p.value if is_abs else (p.value / base)))
             coords.append((x, y))

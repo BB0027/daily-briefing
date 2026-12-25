@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any
 
 import httpx
@@ -27,14 +28,38 @@ def _extract_json_object(text: str) -> dict[str, Any]:
 
 
 class OpenAICompatClient:
-    """Minimal, dependency-light OpenAI-compatible chat client for single-step workflows."""
+    """Minimal, dependency-light OpenAI-compatible chat client with keep-alive pooling."""
 
     def __init__(self, config: AIConfig) -> None:
         self.config = config
+        self._lock = threading.Lock()
+        self._client: httpx.Client | None = None
 
     @property
     def enabled(self) -> bool:
         return self.config.enabled
+
+    def _get_client(self) -> httpx.Client:
+        with self._lock:
+            if self._client is None:
+                self._client = httpx.Client(
+                    timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
+                    limits=httpx.Limits(max_connections=16, max_keepalive_connections=10),
+                )
+            return self._client
+
+    def close(self) -> None:
+        with self._lock:
+            client = self._client
+            self._client = None
+        if client is not None:
+            client.close()
+
+    def __enter__(self) -> OpenAICompatClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def chat_json(
         self,
@@ -64,19 +89,19 @@ class OpenAICompatClient:
         if self.config.reasoning_effort:
             payload["reasoning_effort"] = self.config.reasoning_effort
 
-        with httpx.Client(timeout=self.config.timeout_seconds) as client:
+        client = self._get_client()
+        resp = client.post(url, headers=headers, json=payload)
+        if resp.status_code == 400 and (
+            "response_format" in resp.text or "reasoning_effort" in resp.text
+        ):
+            # Some compatible endpoints reject optional parameters; retry cleanly without them
+            if "response_format" in resp.text:
+                payload.pop("response_format", None)
+            if "reasoning_effort" in resp.text:
+                payload.pop("reasoning_effort", None)
             resp = client.post(url, headers=headers, json=payload)
-            if resp.status_code == 400 and (
-                "response_format" in resp.text or "reasoning_effort" in resp.text
-            ):
-                # Some compatible endpoints reject optional parameters; retry cleanly without them
-                if "response_format" in resp.text:
-                    payload.pop("response_format", None)
-                if "reasoning_effort" in resp.text:
-                    payload.pop("reasoning_effort", None)
-                resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            body = resp.json()
+        resp.raise_for_status()
+        body = resp.json()
 
         content = body["choices"][0]["message"]["content"]
         return _extract_json_object(content)
